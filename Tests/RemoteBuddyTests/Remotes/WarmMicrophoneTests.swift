@@ -114,14 +114,48 @@ struct WarmMicrophoneTests {
         #expect(model.toggleLongRecording())
         await flush()
         clock.advance(to: 3_000) // stall watchdog
-        clock.advance(to: 3_120)
+        clock.advance(to: 3_250)
+        #expect(commands() == [open, close]) // waits for the real close ack
+        bridge.handleControl(Data([0, 0]))
+        clock.advance(to: 3_370)
         #expect(model.warmMic != nil && model.voiceSession.isActive)
         #expect(commands() == [open, close, open])
         bridge.audioStallTimeout = nil
         bridge.handleControl(hostStart)
-        clock.advance(to: 58_120) // 55 s after the replacement stream started
-        #expect(commands().last == close)
+        clock.advance(to: 58_369)
+        #expect(commands() == [open, close, open])
+        clock.advance(to: 58_370) // 55 s after the replacement stream started
+        #expect(commands() == [open, close, open, close])
         #expect(model.warmMic != nil && model.voiceSession.isActive)
+    }
+
+    @Test func unacknowledgedStallCloseStillReopens() async throws {
+        let (model, bridge, clock, flush, _, commands, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        bridge.handleControl(hostStart)
+        clock.advance(to: 3_000)
+        clock.advance(to: 8_000) // stream stop watchdog
+        await flush()
+        clock.advance(to: 8_120)
+        #expect(model.warmMic != nil)
+        #expect(commands() == [open, close, open])
+    }
+
+    @Test func repeatedStopsWithoutAudioEndTheLease() async throws {
+        let (model, bridge, clock, _, _, _, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        for attempt in 1...6 {
+            bridge.handleControl(hostStart)
+            bridge.handleControl(Data([0, 2]))
+            clock.advance(to: UInt64(1_000 + attempt * 120))
+            #expect((model.warmMic != nil) == (attempt <= 5))
+        }
     }
 
     @Test func logsStartLatencyReopenGapAndSilentTail() async throws {
@@ -137,7 +171,7 @@ struct WarmMicrophoneTests {
         clock.advance(to: 1_200)
         bridge.handleAudio(frame)
         await flush()
-        #expect(lines.contains("REM MIC first_audio_ms=200"))
+        #expect(lines.contains("REM MIC first_audio_ms=200 after_stop=false"))
         bridge.handleControl(Data([0, 2]))
         clock.advance(to: 1_320)
         bridge.handleControl(hostStart)

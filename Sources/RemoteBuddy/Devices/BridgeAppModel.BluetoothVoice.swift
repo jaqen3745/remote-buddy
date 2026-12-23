@@ -191,6 +191,7 @@ extension BridgeAppModel {
                 if smartToggle.ownerBridgeID == identifier {
                     clearG9N9NSmartToggleState(reason: "voice_key_rejected")
                 }
+                bridge.warmMic?.inputFailed()
                 _ = bridge.requestMicrophoneClose()
                 voiceSession.isActive = false
                 voiceSession.activeDeviceIdentifier = nil
@@ -290,6 +291,7 @@ extension BridgeAppModel {
                         if self.smartToggle.ownerBridgeID == identifier {
                             self.clearG9N9NSmartToggleState(reason: "audio_output_rejected")
                         }
+                        bridge.warmMic?.inputFailed()
                         _ = bridge.requestMicrophoneClose()
                         AppLogger.shared.write("ATVV STREAM rejected_audio_output")
                         self.bluetoothBridgeDidStopVoice(bridge)
@@ -598,6 +600,7 @@ extension BridgeAppModel {
         if smartToggle.ownerBridgeID == identifier {
             clearG9N9NSmartToggleState(reason: reason)
         }
+        bridge.warmMic?.inputFailed()
         _ = bridge.requestMicrophoneClose()
         AppLogger.shared.write(
             "ATVV STREAM phase=failed result=failed reason=\(reason) completion=forced " +

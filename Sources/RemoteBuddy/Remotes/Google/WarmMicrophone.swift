@@ -22,6 +22,9 @@ final class WarmMicrophone {
     private var lastDecodedAt: TimeInterval?
     private var stoppedSinceAudio = false
     private var routedLogged = false
+    /// Replacements forced by a stop or a stall since the last audio packet.
+    private var reopensWithoutAudio = 0
+    private static let maximumReopensWithoutAudio = 5
 
     init(model: BridgeAppModel, bridge: BluetoothRemoteBridge, profileID: UUID) {
         self.model = model
@@ -170,17 +173,18 @@ final class WarmMicrophone {
                 log("REM MIC decoded_gap_ms=\(gap)")
             }
         } else {
-            log("REM MIC first_audio_ms=\(milliseconds(since: inputStartedAt))")
+            log("REM MIC first_audio_ms=\(milliseconds(since: inputStartedAt)) after_stop=\(stoppedSinceAudio)")
         }
         lastDecodedAt = bridge.nowUptime()
         stoppedSinceAudio = false
     }
 
-    /// The first batch the audio route accepted, including any wait for the audio engine.
+    /// The first batch the route took: the tap session's buffer or the output queue. Not proof of
+    /// playback, and absent when the input ends before the output is ready.
     func noteRoutedAudio() {
         guard inputID != nil, !routedLogged else { return }
         routedLogged = true
-        log("REM MIC first_routed_ms=\(milliseconds(since: inputStartedAt))")
+        log("REM MIC first_route_accept_ms=\(milliseconds(since: inputStartedAt))")
     }
 
     // 0x011B ignores MIC_EXTEND and silently stops near 60 s. Rotate at 50 s while idle; during
@@ -211,16 +215,41 @@ final class WarmMicrophone {
             stop(reason: reason.rawValue)
             return
         }
+        // Rotation and stall recovery arrive as .closing and are not counted here.
+        if transport != .closing, !countReopenWithoutAudio() { return }
         transport = .settling
         scheduleSegment(G9N9NSmartToggleState.reopenSettleDelay) { $0.open() }
     }
 
     /// No audio arrived for a while: replace the stream instead of giving up the lease.
+    /// The stall watchdog has already written `MIC_CLOSE`; reopen only on its `AUDIO_STOP` (or
+    /// the stream stop watchdog), so a late ack cannot tear down the replacement stream.
     func recoverFromStall() {
-        guard transport != .settling else { return }
+        guard transport != .settling, countReopenWithoutAudio() else { return }
         AppLogger.shared.write("REM MIC stalled action=reopen")
+        segment?.cancel()
         transport = .closing
-        receivedStop(reason: .localStop)
+    }
+
+    private func countReopenWithoutAudio() -> Bool {
+        reopensWithoutAudio += 1
+        guard reopensWithoutAudio <= Self.maximumReopensWithoutAudio else {
+            stop(reason: "no_audio")
+            return false
+        }
+        return true
+    }
+
+    func noteAudioPacket() { reopensWithoutAudio = 0 }
+
+    /// The app already tore this input down (output or voice key failure). Stay in standby.
+    func inputFailed() {
+        guard inputID != nil else { return }
+        inputID = nil
+        inputLimit?.cancel()
+        bridge?.voiceStartNotified = false
+        AppLogger.shared.write("REM MIC input_failed")
+        scheduleRefresh()
     }
 
     func stop(reason: String) {

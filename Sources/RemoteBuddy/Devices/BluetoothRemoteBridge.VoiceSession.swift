@@ -973,6 +973,7 @@ extension BluetoothRemoteBridge {
             AppLogger.shared.write("ATVV STREAM implicit_audio_race")
         }
         streamAudioPacketCount += 1
+        warmMic?.noteAudioPacket()
         scheduleAudioStallWatchdog()
 
         let inputID = warmMic?.inputID
