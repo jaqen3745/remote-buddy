@@ -160,6 +160,7 @@ extension BridgeAppModel {
 
     func selectRemoteProfile(_ profileID: UUID) {
         guard profileID != settings.selectedRemoteProfileID else { return }
+        if warmMic?.profileID != profileID { warmMic?.stop(reason: "profile_changed") }
         settings.selectRemoteProfile(profileID)
         refreshBluetoothPresentation()
         if !settings.isOnboardingComplete {

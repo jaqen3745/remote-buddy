@@ -17,6 +17,7 @@ extension BridgeAppModel {
     }
 
     func bluetoothBridgeDidStartVoice(_ bridge: BluetoothRemoteBridge) {
+        if let warmMic, warmMic.bridge !== bridge { warmMic.stop(reason: "other_remote") }
         guard let identifier = bridge.deviceIdentifier else { return }
         let voiceProfile = settings.profileID(forBluetoothIdentifier: identifier)
             .flatMap { id in settings.remoteDeviceProfiles.first { $0.id == id } }
@@ -169,7 +170,7 @@ extension BridgeAppModel {
         } else {
             pendingStartAudio = []
         }
-        let isSmartToggleEligible = !isSmartToggleContinuation &&
+        let isSmartToggleEligible = bridge.warmMic == nil && !isSmartToggleContinuation &&
             !longRecordingRequested &&
             bridge.lastVoiceStartIsPhysicalPress &&
             bridge.identifiedModel.map { RemoteCatalog.descriptor(for: $0).supportsSmartToggleVoiceButton } == true &&
@@ -835,6 +836,7 @@ extension BridgeAppModel {
                 scheduleHIDMappingRecoveryIfNeeded()
             }
         } else {
+            bridge.warmMic?.stop(reason: "not_ready")
             voiceFunctionMapper.pruneAppliedServices()
             if readyBluetoothBridgeCount == 0 {
                 cancelHIDMappingRecovery(reason: "bluetooth_not_ready")

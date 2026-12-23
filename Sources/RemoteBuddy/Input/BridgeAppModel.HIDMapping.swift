@@ -17,6 +17,9 @@ extension BridgeAppModel {
             return
         }
         let permissionSnapshot = currentPermissionSnapshot()
+        if !permissionSnapshot.canMonitor || !permissionSnapshot.postEventAccessGranted {
+            warmMic?.stop(reason: "permission_lost")
+        }
         timing.mark("permissions_checked")
         let shouldSuppressPowerKey = permissionSnapshot.canMonitor
         appliedHIDPermissionSnapshot = permissionSnapshot

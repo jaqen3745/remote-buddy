@@ -7,6 +7,10 @@ import Foundation
 
 extension BridgeAppModel {
     func toggleLongRecording() -> Bool {
+        if let warmMic {
+            guard warmMic.bridge === selectedBluetoothBridge else { return false }
+            return warmMic.toggleInput()
+        }
         if longRecordingRequested {
             stopLongRecording(reason: "button_toggle")
             return true
@@ -410,6 +414,7 @@ extension BridgeAppModel {
     /// remote microphone without emitting a host stop tap, so the user can realign Remote Buddy
     /// with a toggle-mode voice tool when the two sides fall out of phase.
     func resetVoiceState() {
+        warmMic?.stop(reason: "manual_reset")
         let wasActive = isStreaming ||
             voiceSession.isActive ||
             voiceSession.activeDeviceIdentifier != nil ||

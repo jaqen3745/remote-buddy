@@ -263,7 +263,7 @@ extension SettingsView {
                         Spacer(minLength: 12)
                         RemoteVoiceButtonModeSelector(
                             selection: settings.voiceButtonMode(for: profile.id),
-                            isDisabled: model.isVoiceConfigurationBusy
+                            isDisabled: model.isVoiceConfigurationBusy || model.warmMic != nil
                         ) { selectedMode in
                             settings.setVoiceButtonMode(selectedMode, for: profile.id)
                         }
@@ -276,6 +276,12 @@ extension SettingsView {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                }
+                if profile.model == .chromecastVoiceRemote,
+                   let identifier = profile.bluetoothIdentifier,
+                   model.remoteDeviceInformation[identifier]?.hidVersion == 0x011B || model.warmMic?.profileID == profile.id {
+                    Divider()
+                    warmMicControls(profile)
                 }
             }
         }
@@ -309,6 +315,26 @@ extension SettingsView {
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.secondary.opacity(0.14), lineWidth: 1)
+        }
+    }
+
+    private func warmMicControls(_ profile: RemoteDeviceProfile) -> some View {
+        let enabled = model.warmMic?.profileID == profile.id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(localization.text("warm_mic.title"), systemImage: enabled ? "mic.fill" : "mic")
+                    .font(.headline)
+                Spacer()
+                Button(localization.text(enabled ? "warm_mic.stop" : "warm_mic.start")) {
+                    if enabled { model.warmMic?.stop(reason: "settings") }
+                    else { model.startWarmMic(for: profile.id) }
+                }
+                .disabled(!enabled && (model.warmMic != nil || model.isVoiceConfigurationBusy ||
+                    !settings.showStatusBarIcon || settings.selectedRemoteProfileID != profile.id ||
+                    !model.isRemoteConnected(profile.id) || !inputMonitoringGranted || !accessibilityGranted))
+            }
+            Text(localization.text(settings.showStatusBarIcon ? "warm_mic.help" : "warm_mic.indicator_required"))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

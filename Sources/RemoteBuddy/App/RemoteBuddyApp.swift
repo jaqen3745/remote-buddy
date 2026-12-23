@@ -383,13 +383,15 @@ final class RemoteBuddyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
         .store(in: &subscriptions)
 
-        Publishers.CombineLatest(
+        Publishers.CombineLatest3(
             model.devicePresentation.$connectionStatus,
-            model.$isStreaming
+            model.$isStreaming,
+            model.$warmMic
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in
             self?.refreshMenuStatus()
+            self?.refreshStatusItemPresentation()
         }
         .store(in: &subscriptions)
 

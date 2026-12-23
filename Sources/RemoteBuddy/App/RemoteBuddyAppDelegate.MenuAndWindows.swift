@@ -334,7 +334,19 @@ extension RemoteBuddyAppDelegate {
 
     func refreshMenuStatus() {
         connectionItem.title = model.connectionStatus.text(using: localization)
+        guard let menu = statusMenu else { return }
+        let action = #selector(stopWarmMic)
+        if let previous = menu.items.first(where: { $0.action == action }) {
+            if model.warmMic == nil { menu.removeItem(previous) }
+            return
+        }
+        if model.warmMic != nil {
+            menu.insertItem(Self.makeMenuItem(title: localization.text("warm_mic.stop"),
+                                              action: action, target: self), at: 1)
+        }
     }
+
+    @objc private func stopWarmMic() { model.warmMic?.stop(reason: "menu") }
 
     func refreshSystemMicrophoneSubmenu() {
         populateSystemMicrophoneSubmenuFromSnapshot()
@@ -382,6 +394,11 @@ extension RemoteBuddyAppDelegate {
             arguments: [localization.text("app.name")]
         ).text(using: localization)
         statusItemPresentation.apply(to: button, description: description, iconStyle: model.settings.statusItemIconStyle)
+        if model.warmMic != nil {
+            button.title = localization.text(model.isStreaming ? "warm_mic.live" : "warm_mic.standby")
+            button.toolTip = button.title
+            button.setAccessibilityLabel(button.title)
+        }
         button.setAccessibilityCustomActions([
             NSAccessibilityCustomAction(
                 name: localization.text("status_item.accessibility.show_menu"),
@@ -620,6 +637,7 @@ extension RemoteBuddyAppDelegate {
     }
 
     private func setStatusBarIconVisible(_ isVisible: Bool) {
+        if !isVisible { model.warmMic?.stop(reason: "indicator_hidden") }
         model.settings.showStatusBarIcon = isVisible
         applyStatusBarIconVisibility(isVisible, source: "status_bar_toggle")
     }

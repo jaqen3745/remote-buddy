@@ -191,9 +191,12 @@ final class BluetoothRemoteBridge: NSObject {
     var systemSuspension = BluetoothSystemSuspensionState()
     var capabilities = BluetoothRemoteBridge.defaultCapabilities
     let audioDecoder: BluetoothAudioPipeline
+    var warmMic: WarmMicrophone?
+    // A late standby packet must not enter the implicit voice-start path after cancellation.
+    var requiresExplicitVoiceStart = false
     var voiceStartNotified = false
     var streaming: Bool { audioDecoder.isStreaming }
-    var hasPendingVoiceWork: Bool { audioDecoder.hasPendingVoiceWork || voiceStartNotified }
+    var hasPendingVoiceWork: Bool { voiceStartNotified || (warmMic == nil && audioDecoder.hasPendingVoiceWork) }
     lazy var acknowledgedWrites = AcknowledgedBluetoothWriteQueue(
         send: { [weak self] data in
             guard let self, let peripheral = self.peripheral,
@@ -556,6 +559,7 @@ final class BluetoothRemoteBridge: NSObject {
     }
 
     func stop() {
+        warmMic?.stop(reason: "bridge_stop")
         shouldRun = false
         reconnectWorkItem?.cancel()
         stopBatteryPolling(reason: "bridge_stopped")
@@ -583,6 +587,7 @@ final class BluetoothRemoteBridge: NSObject {
 
     func reconnectNow(trigger: ReconnectTrigger = .manual) {
         guard shouldRun else { return }
+        warmMic?.stop(reason: "reconnect")
         guard !systemSuspension.isSuspended else {
             systemSuspension.markConnectionCycleNeeded()
             AppLogger.shared.write(
@@ -645,6 +650,7 @@ final class BluetoothRemoteBridge: NSObject {
 
     func setSystemSuspended(_ suspended: Bool, reason: String) {
         if suspended {
+            warmMic?.stop(reason: "suspended")
             guard systemSuspension.suspend(phase: lifecycle) else { return }
             stopBatteryPolling(reason: "system_suspended")
             stopScan()

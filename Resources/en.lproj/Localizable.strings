@@ -1240,6 +1240,13 @@
 
 "connection.g9n9n.compatibility_doc_link" = "Read G9N9N Compatibility Docs ↗";
 "connection.g9n9n.voice_button_mode.title" = "Voice Button Mode";
+"warm_mic.title" = "REM Warm Mic (experimental)";
+"warm_mic.start" = "Enable for 30 minutes";
+"warm_mic.stop" = "Turn Off Warm Mic";
+"warm_mic.standby" = "Mic on · Standby";
+"warm_mic.live" = "Mic on · Dictating";
+"warm_mic.help" = "The remote captures continuously and uses more battery. Standby audio is discarded, never saved or sent to dictation. Press Voice or a mapped Toggle Continuous Recording button to start input, then press again to stop. Each start resets the 30-minute timer. Standby briefly cycles the mic. Sleep or disconnection turns it off.";
+"warm_mic.indicator_required" = "Show the menu bar icon in General to see the live mic status and turn it off at any time.";
 "connection.g9n9n.voice_button_mode.hold" = "Hold to Talk";
 "connection.g9n9n.voice_button_mode.smart_toggle" = "Smart Toggle";
 "connection.g9n9n.voice_button_mode.hold_help" = "Hold the Google Assistant voice button to speak and release to stop.";

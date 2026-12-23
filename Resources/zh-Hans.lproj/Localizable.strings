@@ -1242,6 +1242,13 @@
 
 "connection.g9n9n.compatibility_doc_link" = "查看 G9N9N 兼容性文档 ↗";
 "connection.g9n9n.voice_button_mode.title" = "语音键触发方式";
+"warm_mic.title" = "REM 短时热麦（实验性）";
+"warm_mic.start" = "开启 30 分钟";
+"warm_mic.stop" = "关闭热麦";
+"warm_mic.standby" = "热麦待命";
+"warm_mic.live" = "热麦输入中";
+"warm_mic.help" = "开启后遥控器会持续采音，更耗电。待命音频直接丢弃，不保存、不送入输入法。按语音键或映射的「切换持续录音」开始输入，再按停止。每次开始输入重新计时 30 分钟。待命时会短暂重开麦克风，休眠或断连自动关闭。";
+"warm_mic.indicator_required" = "请先在通用设置中显示菜单栏图标，以便查看热麦状态并随时关闭。";
 "connection.g9n9n.voice_button_mode.hold" = "按住说话";
 "connection.g9n9n.voice_button_mode.smart_toggle" = "智能切换";
 "connection.g9n9n.voice_button_mode.hold_help" = "按住 Google Assistant 语音键说话，松开后立即停止收音。";

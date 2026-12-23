@@ -20,7 +20,7 @@ extension BluetoothRemoteBridge {
             AppLogger.shared.write("ATVV MIC_OPEN host_request_rejected")
             return false
         }
-        let useCaptureMode = prefersCaptureModeMicrophoneOpen
+        let useCaptureMode = warmMic == nil && prefersCaptureModeMicrophoneOpen
         let submission = submitControlWrite(ATVVProtocol.microphoneOpen(
             version: capabilities.version,
             codec: capabilities.selectedCodec,
@@ -35,7 +35,8 @@ extension BluetoothRemoteBridge {
         microphoneOpened = true
         hostMicrophoneOpenSentAt = nowUptime()
         hostMicrophoneOpenUsedCaptureMode = useCaptureMode
-        if useCaptureMode {
+        // Only playback replies (04 00) are unambiguous on the supported REM hardware.
+        if useCaptureMode || warmMic != nil {
             cancelMicrophoneOpenFallback()
         } else {
             scheduleCaptureModeMicrophoneOpenFallback()
@@ -269,6 +270,7 @@ extension BluetoothRemoteBridge {
     }
 
     func suspendVoiceTransferState() {
+        warmMic?.stop(reason: "suspended")
         recordStreamStop(reason: .systemSuspended)
         let needsReconnect = microphoneClosePending ||
             microphoneOpened ||
@@ -306,6 +308,7 @@ extension BluetoothRemoteBridge {
     }
 
     func resetSession(reason: BluetoothVoiceStopReason) {
+        warmMic?.stop(reason: reason.rawValue)
         recordStreamStop(reason: reason)
         cancelAudioStallWatchdog()
         cancelMicrophoneCloseWatchdog()
@@ -540,6 +543,7 @@ extension BluetoothRemoteBridge {
             finishInitializationIfReady(generation: generation)
         case 0x08:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
+            if warmMic != nil { return } // REM accepts physical AUDIO_START, not duplicate open requests.
             let toggleStopRequested = delegate?.bluetoothBridgeShouldCloseStreamingOnRemoteOpenRequest(self) ?? false
             if ATVVSessionGate.shouldCloseStreamingOnRemoteOpenRequest(
                 isT1Candidate: candidateFamily == .t1Remote,
@@ -633,6 +637,17 @@ extension BluetoothRemoteBridge {
                 return
             }
             cancelledMicrophoneOpenAt = nil
+            if let warmMic {
+                capabilities = candidate
+                warmMic.receivedStart(physical: !answersHostOpen && incomingInteraction == 0x03,
+                                      session: receivedSessionID)
+                return
+            }
+            if requiresExplicitVoiceStart, !answersHostOpen, incomingInteraction != 0x03 {
+                write(ATVVProtocol.microphoneClose(version: capabilities.version, sessionID: receivedSessionID))
+                return
+            }
+            requiresExplicitVoiceStart = false
             if delegate?.bluetoothBridgeShouldStopToggleVoiceOnRemoteAudioStart(
                 self,
                 interaction: answersHostOpen ? 0x00 : incomingInteraction,
@@ -833,8 +848,9 @@ extension BluetoothRemoteBridge {
             )
         }
         let capturedStartAt = nowUptime()
+        let standby = warmMic != nil
         guard audioDecoder.beginStream(onStart: { [weak self] in
-            guard let self else { return }
+            guard let self, !standby else { return }
             self.voiceStartNotified = true
             self.delegate?.bluetoothBridgeDidStartVoice(self)
         }) else { return }
@@ -844,7 +860,7 @@ extension BluetoothRemoteBridge {
         lastVoiceStartIsPhysicalPress = initiatedByPhysicalPress
         lastStopAt = nil
         microphoneOpened = true
-        scheduleMicrophoneKeepalive()
+        if !standby { scheduleMicrophoneKeepalive() }
         scheduleAudioStallWatchdog()
         AppLogger.shared.write("ATVV STREAM START session=\(sessionID)")
     }
@@ -864,6 +880,7 @@ extension BluetoothRemoteBridge {
     }
 
     func stopStreaming(reason: BluetoothVoiceStopReason) {
+        if let warmMic { warmMic.stop(reason: reason.rawValue); return }
         recordStreamStop(reason: reason)
         let stop = BluetoothVoiceStop(self)
         activeStreamSessionID = nil
@@ -894,6 +911,7 @@ extension BluetoothRemoteBridge {
     }
 
     func handleRemoteStreamStop(reason: BluetoothVoiceStopReason) {
+        if let warmMic { warmMic.receivedStop(reason: reason); return }
         recordStreamStop(reason: reason)
         clearHostMicrophoneOpenRequest()
         hostOpenedStream = false
@@ -928,6 +946,7 @@ extension BluetoothRemoteBridge {
         }
         cancelledMicrophoneOpenAt = nil
         if !streaming {
+            guard warmMic == nil, !requiresExplicitVoiceStart else { return }
             let receivedAt = nowUptime()
             let cooldown = ATVVSessionGate.audioAfterStopCooldown(isT1Candidate: candidateFamily == .t1Remote)
             if let lastStopAt, ATVVSessionGate.shouldIgnoreAudioAfterStop(
@@ -951,14 +970,16 @@ extension BluetoothRemoteBridge {
         streamAudioPacketCount += 1
         scheduleAudioStallWatchdog()
 
+        let inputID = warmMic?.inputID
         let accepted = audioDecoder.append(
             data,
             frameSize: capabilities.frameSize,
             sampleRate: capabilities.sampleRate,
             frameFormat: capabilities.frameFormat,
-            gainDB: settings.gainDB(forBluetoothIdentifier: deviceIdentifier)
+            gainDB: settings.gainDB(forBluetoothIdentifier: deviceIdentifier),
+            muted: warmMic != nil && inputID == nil
         ) { [weak self] samples in
-            guard let self else { return }
+            guard let self, self.warmMic?.inputID == inputID else { return }
             self.delegate?.bluetoothBridge(self, didDecode: samples)
         }
         if !accepted {

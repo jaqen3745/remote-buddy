@@ -16,6 +16,8 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
     private var pendingBytes = 0
     private var pendingStreamEvents = 0
     private var fragmentBytes = 0
+    // Only accessed on the decoder queue. Never deliver a frame containing standby bytes.
+    private var mutedFragment = false
 
     init(queue: DispatchQueue = DispatchQueue(label: "RemoteBuddy.bluetoothAudio", qos: .userInitiated),
          maximumPendingBytes: Int = 16_000,
@@ -43,6 +45,7 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
         queue.async { [self] in
             guard isCurrent(token) else { return }
             decoder.beginStream()
+            mutedFragment = false
             deliver { [self] in
                 guard finishStreamEvent(token) else { return }
                 onStart()
@@ -67,7 +70,7 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
         lock.unlock()
         queue.async { [self] in
             guard isCurrent(token) else { return }
-            let tailSamples = decoder.flush(
+            let tailSamples = mutedFragment ? nil : decoder.flush(
                 frameSize: frameSize,
                 sampleRate: sampleRate,
                 frameFormat: frameFormat,
@@ -138,6 +141,7 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
         sampleRate: Double = 16_000,
         frameFormat: ATVVFrameFormat? = nil,
         gainDB: Double,
+        muted: Bool = false,
         onDecoded: @escaping @MainActor @Sendable ([Int16]) -> Void
     ) -> Bool {
         guard !data.isEmpty else { return true }
@@ -148,13 +152,20 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
         lock.unlock()
         queue.async { [self] in
             guard isCurrent(token) else { return }
-            let batches = decoder.append(
+            var batches = decoder.append(
                 data,
                 frameSize: frameSize,
                 sampleRate: sampleRate,
                 frameFormat: frameFormat,
                 gainDB: gainDB
             )
+            if muted {
+                batches.removeAll()
+                mutedFragment = decoder.pendingByteCount > 0
+            } else if mutedFragment, !batches.isEmpty {
+                batches.removeFirst()
+                mutedFragment = false
+            }
             if batches.isEmpty {
                 lock.withLock {
                     if generation == token {
@@ -165,6 +176,7 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
                 return
             }
             lock.withLock { if generation == token { fragmentBytes = decoder.pendingByteCount } }
+            let output = batches
             deliver { [self] in
                 let shouldDeliver = lock.withLock {
                     guard generation == token else { return false }
@@ -172,7 +184,7 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
                     return true
                 }
                 guard shouldDeliver else { return }
-                for samples in batches {
+                for samples in output {
                     guard isCurrent(token) else { return }
                     onDecoded(samples)
                 }

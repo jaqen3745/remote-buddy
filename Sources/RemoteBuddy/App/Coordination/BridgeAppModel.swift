@@ -66,6 +66,7 @@ final class BridgeAppModel: ObservableObject, BluetoothRemoteBridgeDelegate {
         set { audioPresentation.buddyMicrophoneStatus = newValue }
     }
     @Published var isStreaming = false
+    @Published var warmMic: WarmMicrophone?
     var isConnected: Bool {
         get { devicePresentation.isConnected }
         set { devicePresentation.isConnected = newValue }
@@ -563,6 +564,7 @@ final class BridgeAppModel: ObservableObject, BluetoothRemoteBridgeDelegate {
 
     func prepareForTermination() {
         isTerminating = true
+        warmMic?.stop(reason: "termination")
         customIntegrationCaptureCoordinator.stop()
         commonPhrases.close(reason: "app_terminating")
         smartToggle.silenceNoticeTimer?.cancel()
@@ -572,6 +574,7 @@ final class BridgeAppModel: ObservableObject, BluetoothRemoteBridgeDelegate {
     }
 
     func stop() {
+        warmMic?.stop(reason: "app_stop")
         HIDCompatibleShortcutSession.shared.flushPendingReleaseIfNeeded()
         customIntegrationCaptureCoordinator.stop()
         applicationIntegrationController.stop()

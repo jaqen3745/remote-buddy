@@ -331,6 +331,7 @@ extension BridgeAppModel {
     }
 
     func handleVoiceTapFailure(_ failure: VoiceTapFailure) {
+        warmMic?.stop(reason: "tap_failed")
         releaseVirtualAudioOutputIfUnused(reason: "voice_tap_failed")
         if voiceTapSession.releaseRecoveryBlocked {
             voiceShortcutStatus = LocalizedMessage("voice_button.status.cleanup_failed")
