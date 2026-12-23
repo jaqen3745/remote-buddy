@@ -22,6 +22,7 @@ final class WarmMicrophone {
     private var lastDecodedAt: TimeInterval?
     private var stoppedSinceAudio = false
     private var routedLogged = false
+    private var startedDuringReopen = false
     /// Replacements forced by a stop or a stall since the last audio packet.
     private var reopensWithoutAudio = 0
     private static let maximumReopensWithoutAudio = 5
@@ -122,6 +123,7 @@ final class WarmMicrophone {
         lastDecodedAt = nil
         stoppedSinceAudio = false
         routedLogged = false
+        startedDuringReopen = transport != .streaming
         bridge.voiceStartNotified = true
         model.bluetoothBridgeDidStartVoice(bridge)
         guard model.voiceSession.isActive, model.voiceSession.activeDeviceIdentifier == bridge.deviceIdentifier,
@@ -173,18 +175,19 @@ final class WarmMicrophone {
                 log("REM MIC decoded_gap_ms=\(gap)")
             }
         } else {
-            log("REM MIC first_audio_ms=\(milliseconds(since: inputStartedAt)) after_stop=\(stoppedSinceAudio)")
+            log("REM MIC first_audio_ms=\(milliseconds(since: inputStartedAt)) after_stop=\(stoppedSinceAudio) " +
+                "started_during_reopen=\(startedDuringReopen)")
         }
         lastDecodedAt = bridge.nowUptime()
         stoppedSinceAudio = false
     }
 
-    /// The first batch the route took: the tap session's buffer or the output queue. Not proof of
-    /// playback, and absent when the input ends before the output is ready.
-    func noteRoutedAudio() {
+    /// First batch handed to the tap session (which may still drop it) or queued for output.
+    /// Absent when the input ends before the output is ready.
+    func noteRoutedAudio(viaTap: Bool) {
         guard inputID != nil, !routedLogged else { return }
         routedLogged = true
-        log("REM MIC first_route_accept_ms=\(milliseconds(since: inputStartedAt))")
+        log("REM MIC first_route_ms=\(milliseconds(since: inputStartedAt)) via=\(viaTap ? "tap" : "output")")
     }
 
     // 0x011B ignores MIC_EXTEND and silently stops near 60 s. Rotate at 50 s while idle; during
@@ -203,6 +206,12 @@ final class WarmMicrophone {
         guard let bridge, transport != .settling else { return }
         physicalSession = nil
         if inputID != nil { stoppedSinceAudio = true }
+        // While our MIC_CLOSE is in flight a 00 02 is not its ack. Give the 00 00 time to arrive,
+        // or it would later tear down the replacement stream.
+        if transport == .closing, reason == .remoteNotification {
+            scheduleSegment(0.5) { $0.receivedStop(reason: .localStop) }
+            return
+        }
         bridge.cancelStreamStopWatchdog()
         bridge.cancelAudioStallWatchdog()
         bridge.clearHostMicrophoneOpenRequest()
@@ -240,7 +249,10 @@ final class WarmMicrophone {
         return true
     }
 
-    func noteAudioPacket() { reopensWithoutAudio = 0 }
+    /// Tail packets of a stream that is being closed do not prove the replacement works.
+    func noteAudioPacket() {
+        if transport == .streaming { reopensWithoutAudio = 0 }
+    }
 
     /// The app already tore this input down (output or voice key failure). Stay in standby.
     func inputFailed() {

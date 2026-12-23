@@ -191,8 +191,9 @@ extension BridgeAppModel {
                 if smartToggle.ownerBridgeID == identifier {
                     clearG9N9NSmartToggleState(reason: "voice_key_rejected")
                 }
-                bridge.warmMic?.inputFailed()
-                _ = bridge.requestMicrophoneClose()
+                // While warm, the warm mic alone decides what happens to the stream.
+                if let warmMic = bridge.warmMic { warmMic.inputFailed() }
+                else { _ = bridge.requestMicrophoneClose() }
                 voiceSession.isActive = false
                 voiceSession.activeDeviceIdentifier = nil
                 voiceSession.clearActiveVoiceTarget()
@@ -291,8 +292,9 @@ extension BridgeAppModel {
                         if self.smartToggle.ownerBridgeID == identifier {
                             self.clearG9N9NSmartToggleState(reason: "audio_output_rejected")
                         }
-                        bridge.warmMic?.inputFailed()
-                        _ = bridge.requestMicrophoneClose()
+                        // While warm, the warm mic alone decides what happens to the stream.
+                        if let warmMic = bridge.warmMic { warmMic.inputFailed() }
+                        else { _ = bridge.requestMicrophoneClose() }
                         AppLogger.shared.write("ATVV STREAM rejected_audio_output")
                         self.bluetoothBridgeDidStopVoice(bridge)
                         return
@@ -600,8 +602,9 @@ extension BridgeAppModel {
         if smartToggle.ownerBridgeID == identifier {
             clearG9N9NSmartToggleState(reason: reason)
         }
-        bridge.warmMic?.inputFailed()
-        _ = bridge.requestMicrophoneClose()
+        // While warm, the warm mic alone decides what happens to the stream.
+        if let warmMic = bridge.warmMic { warmMic.inputFailed() }
+        else { _ = bridge.requestMicrophoneClose() }
         AppLogger.shared.write(
             "ATVV STREAM phase=failed result=failed reason=\(reason) completion=forced " +
                 "operation_id=\(operationID) interrupted_samples=\(interruptedSamples)"
@@ -646,7 +649,7 @@ extension BridgeAppModel {
             samples: samples,
             route: handledByTapMode ? .virtualAudioViaTap : .virtualAudioDirect
         )
-        if enqueued { bridge.warmMic?.noteRoutedAudio() }
+        if enqueued { bridge.warmMic?.noteRoutedAudio(viaTap: handledByTapMode) }
         voiceSession.bluetoothVoiceDecodedBatchCount += 1
         voiceSession.bluetoothVoiceDecodedSampleCount += samples.count
         voiceSession.bluetoothVoiceTailDiagnostics.append(samples, at: ProcessInfo.processInfo.systemUptime)

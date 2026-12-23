@@ -144,6 +144,25 @@ struct WarmMicrophoneTests {
         #expect(commands() == [open, close, open])
     }
 
+    @Test(arguments: [true, false])
+    func buttonStopWhileClosingWaitsForTheCloseAck(acknowledged: Bool) async throws {
+        let (model, bridge, clock, _, _, commands, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        bridge.handleControl(hostStart)
+        clock.advance(to: 3_000) // stall close
+        clock.advance(to: 3_030)
+        bridge.handleControl(Data([0, 2]))
+        clock.advance(to: 3_250)
+        #expect(commands() == [open, close])
+        if acknowledged { bridge.handleControl(Data([0, 0])) }
+        clock.advance(to: acknowledged ? 3_370 : 3_650)
+        #expect(commands() == [open, close, open])
+        #expect(model.warmMic != nil)
+    }
+
     @Test func repeatedStopsWithoutAudioEndTheLease() async throws {
         let (model, bridge, clock, _, _, _, _) = try makeChromecastSmartToggleFixture()
         defer { bridge.stop() }
@@ -171,7 +190,7 @@ struct WarmMicrophoneTests {
         clock.advance(to: 1_200)
         bridge.handleAudio(frame)
         await flush()
-        #expect(lines.contains("REM MIC first_audio_ms=200 after_stop=false"))
+        #expect(lines.contains("REM MIC first_audio_ms=200 after_stop=false started_during_reopen=false"))
         bridge.handleControl(Data([0, 2]))
         clock.advance(to: 1_320)
         bridge.handleControl(hostStart)
