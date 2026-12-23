@@ -42,7 +42,7 @@
 | 日志 | 含义 |
 | --- | --- |
 | `ATVV EXPERIMENT variant=… requested_model=… actual_model=…` | 请求与实际模型 |
-| `REM MIC press source=…` | 按键来自 `start_search` 还是哪种 `audio_start`；`ignored=duplicate` 是 500 ms 内的重复上报 |
+| `REM MIC press source=…` | 按键来自 `start_search` 还是哪种 `audio_start`；`ignored=duplicate` 是同一次按键的另一种上报（`08` 与 `audio_start` 相隔不到 1 秒），或 150 ms 内的重复 |
 | `REM MIC audio_start reason=…`、`audio_stop reason=…` | 原始原因码 |
 | `REM MIC first_packet_ms`、`first_audio_ms`、`first_route_ms` | 首包、首解码、首路由 |
 | `REM MIC reopen_gap_ms`、`decoded_gap_ms` | 停流重开或收包中断造成的空档 |

@@ -87,11 +87,18 @@ extension BluetoothRemoteBridge {
     /// Whether an incoming `AUDIO_START` answers the latest host `MIC_OPEN`. Playback-mode
     /// answers report reason `0x00`; the `0C 01` fallback is answered with reason `0x03`
     /// on `A3 / 26.5`, so after the fallback only the timing identifies it.
-    func isAnswerToHostMicrophoneOpen(interaction: UInt8?) -> Bool {
+    func isAnswerToHostMicrophoneOpen(interaction: UInt8?, streamID: UInt8? = nil) -> Bool {
         guard let sentAt = hostMicrophoneOpenSentAt else { return false }
         if interaction == 0x00 { return true }
-        return hostMicrophoneOpenUsedCaptureMode &&
-            nowUptime() - sentAt <= ATVVProtocol.hostOpenAnswerWindow
+        // The toggle variants take a button report as a press, so a host stream (id 0, spec 1.0
+        // §4.3.1) answering with another reason must not look like one.
+        if atvvExperiment.acceptsTogglePresses, streamID == ATVVProtocol.hostOpenedStreamID { return true }
+        // With capture mode under test a late reason-03 answer must not switch input on, so it
+        // stays the answer until the open itself would time out.
+        let window = atvvExperiment == .captureOpen
+            ? G9N9NSmartToggleState.reopenTimeout
+            : ATVVProtocol.hostOpenAnswerWindow
+        return hostMicrophoneOpenUsedCaptureMode && nowUptime() - sentAt <= window
     }
 
     func clearHostMicrophoneOpenRequest() {
@@ -638,7 +645,9 @@ extension BluetoothRemoteBridge {
             let incomingInteraction: UInt8? = bytes.count >= 2 ? bytes[1] : nil
             let explicitSessionID: UInt8? = bytes.count >= 4 ? bytes[3] : nil
             let receivedSessionID = explicitSessionID ?? sessionID
-            let answersHostOpen = isAnswerToHostMicrophoneOpen(interaction: incomingInteraction)
+            let answersHostOpen = isAnswerToHostMicrophoneOpen(
+                interaction: incomingInteraction, streamID: explicitSessionID
+            )
             if answersHostOpen {
                 if hostMicrophoneOpenUsedCaptureMode, !prefersCaptureModeMicrophoneOpen {
                     prefersCaptureModeMicrophoneOpen = true
@@ -759,7 +768,7 @@ extension BluetoothRemoteBridge {
             if let warmMic {
                 warmMic.noteStop(reasonByte: reasonByte)
                 // 04: the next AUDIO_START is already on its way, so there is nothing to reopen.
-                if reasonByte == 0x04 {
+                if reasonByte == 0x04, atvvExperiment.acceptsTogglePresses {
                     warmMic.streamWillBeReplaced()
                     return
                 }
@@ -769,7 +778,8 @@ extension BluetoothRemoteBridge {
         case 0x0C:
             guard candidateFamily != .xiaomi, lifecycle.acceptsProtocolData(generation: generation) else { return }
             // 0F80: a button stream is already running and is not interrupted (spec 1.0 §4.4).
-            if warmMic != nil, bytes.count >= 3, bytes[1] == 0x0F, bytes[2] == 0x80 {
+            if warmMic != nil, atvvExperiment.acceptsTogglePresses,
+               bytes.count >= 3, bytes[1] == 0x0F, bytes[2] == 0x80 {
                 clearHostMicrophoneOpenRequest()
                 AppLogger.shared.write("REM MIC open_rejected reason=button_stream_in_progress")
                 return

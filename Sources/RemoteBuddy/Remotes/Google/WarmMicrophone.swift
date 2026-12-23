@@ -28,14 +28,17 @@ final class WarmMicrophone {
     private var maximumGap = 0
     private var remoteStopCount = 0
     private var closeFallbackArmed = false
-    private var lastPressAt: TimeInterval?
+    private enum PressReport { case startSearch, audioStart }
+    private var lastPress: (report: PressReport, at: TimeInterval, paired: Bool)?
     /// Fallback for an announced stream (`AUDIO_STOP 04`). Kept apart from `segment`, which
     /// rotation and input changes reschedule.
     private var replacement: ScheduledOperation?
     private var replacementID = UUID()
     private var awaitingReplacement: Bool { replacement != nil }
-    /// `08` and `AUDIO_START` can both report one press.
-    private static let duplicatePressMilliseconds = 500
+    /// `08` and `AUDIO_START` can both report one press, one after the other.
+    private static let pairedReportMilliseconds = 1_000
+    /// The same report again this soon is a repeat, not a second press.
+    private static let repeatedReportMilliseconds = 150
     /// Replacements forced by a stop or a stall since the last audio packet.
     private var reopensWithoutAudio = 0
     private static let maximumReopensWithoutAudio = 5
@@ -94,7 +97,8 @@ final class WarmMicrophone {
     func receivedStart(physical: Bool, session: UInt8, outlivesRelease: Bool = false, reason: UInt8? = nil) {
         guard let bridge else { return }
         log("REM MIC audio_start reason=\(Self.hex(reason)) stream=\(session)")
-        let pressed = physical && physicalSession != session
+        // A press-to-talk start is always a press, even with a reused id; repeats merge by time.
+        let pressed = physical && (outlivesRelease || physicalSession != session)
         if transport == .closing || transport == .settling {
             guard outlivesRelease else {
                 if pressed {
@@ -183,27 +187,33 @@ final class WarmMicrophone {
             log("REM MIC start_search ignored")
             return
         }
-        togglePress(source: "start_search")
+        togglePress(.startSearch, source: "start_search")
     }
 
     private func buttonPressed(reason: UInt8?) {
         let source = "audio_start_\(Self.hex(reason))"
         if bridge?.atvvExperiment.acceptsTogglePresses == true {
-            togglePress(source: source)
+            togglePress(.audioStart, source: source)
         } else {
             log("REM MIC press source=\(source)")
             _ = toggleInput()
         }
     }
 
-    private func togglePress(source: String) {
+    /// Two reports of one kind are two presses; one of each close together is a single press.
+    private func togglePress(_ report: PressReport, source: String) {
         guard let bridge else { return }
-        let since = lastPressAt.map { milliseconds(since: $0) }
-        if let since, since < Self.duplicatePressMilliseconds {
-            log("REM MIC press source=\(source) ignored=duplicate since_previous_ms=\(since)")
-            return
+        let since = lastPress.map { milliseconds(since: $0.at) }
+        if let last = lastPress, let since {
+            let repeated = last.report == report && since < Self.repeatedReportMilliseconds
+            let otherHalf = last.report != report && !last.paired && since < Self.pairedReportMilliseconds
+            if repeated || otherHalf {
+                if otherHalf { lastPress?.paired = true }
+                log("REM MIC press source=\(source) ignored=duplicate since_previous_ms=\(since)")
+                return
+            }
         }
-        lastPressAt = bridge.nowUptime()
+        lastPress = (report: report, at: bridge.nowUptime(), paired: false)
         log("REM MIC press source=\(source) since_previous_ms=\(since.map { String($0) } ?? "none")")
         _ = toggleInput()
     }

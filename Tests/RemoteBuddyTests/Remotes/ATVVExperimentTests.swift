@@ -91,6 +91,78 @@ struct ATVVExperimentTests {
         #expect(model.voiceSession.isActive)
     }
 
+    @Test func twoStartSearchReportsAreTwoPresses() async throws {
+        let (model, bridge, clock, flush, _, _) = try armed(.onRequest)
+        defer { bridge.stop() }
+        bridge.handleControl(startSearch)
+        await flush()
+        clock.advance(to: 1_400)
+        bridge.handleControl(startSearch)
+        await flush()
+        #expect(!model.voiceSession.isActive && model.warmMic != nil)
+    }
+
+    @Test func aLateSecondReportOfOnePressIsStillMerged() async throws {
+        let (model, bridge, clock, flush, _, _) = try armed(.onRequest)
+        defer { bridge.stop() }
+        bridge.handleControl(startSearch)
+        clock.advance(to: 1_550)
+        bridge.handleControl(Data([0x04, 3, 2, 7]))
+        await flush()
+        #expect(model.voiceSession.isActive)
+    }
+
+    @Test func aReusedPressToTalkStreamIDStillCountsAsASecondPress() async throws {
+        let (model, bridge, clock, flush, _, _) = try armed(.pressToTalk)
+        defer { bridge.stop() }
+        let press = Data([0x04, 1, 2, 5])
+        bridge.handleControl(press)
+        await flush()
+        #expect(model.voiceSession.isActive)
+        clock.advance(to: 2_000)
+        bridge.handleControl(press)
+        await flush()
+        #expect(!model.voiceSession.isActive)
+    }
+
+    @Test(arguments: [ATVVExperiment.onRequest, .pressToTalk], [UInt8(1), 3])
+    func aHostStreamAnsweringWithAButtonReasonIsNotAPress(
+        experiment: ATVVExperiment, reason: UInt8
+    ) async throws {
+        let (model, bridge, _, flush, _, _, keys) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        bridge.atvvExperiment = experiment
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        bridge.handleControl(Data([0x04, reason, 2, 0]))
+        await flush()
+        #expect(bridge.streaming && !model.voiceSession.isActive && keys().isEmpty)
+    }
+
+    @Test func aLateCaptureModeAnswerIsNotAPress() async throws {
+        let (model, bridge, clock, flush, _, _, keys) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        bridge.atvvExperiment = .captureOpen
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        clock.advance(to: 2_600) // past the 1.5 s window, before the 5 s open timeout
+        bridge.handleControl(Data([0x04, 3, 2, 1]))
+        await flush()
+        #expect(bridge.streaming && !model.voiceSession.isActive && keys().isEmpty)
+    }
+
+    @Test(arguments: [ATVVExperiment.control, .captureOpen])
+    func announcedStopIsHandledAsBeforeOutsideTheToggleVariants(experiment: ATVVExperiment) throws {
+        let (model, bridge, clock, _, commands, _) = try armed(experiment)
+        defer { bridge.stop() }
+        bridge.handleControl(Data([0, 4]))
+        clock.advance(to: 1_120)
+        #expect(commands().count == 2) // reopened after the usual settle delay
+        #expect(model.warmMic != nil)
+    }
+
     @Test func pressToTalkAdoptsTheNewStreamAndClosesItByItsID() async throws {
         let (model, bridge, clock, flush, commands, _) = try armed(.pressToTalk)
         defer { bridge.stop() }
@@ -223,13 +295,14 @@ struct ATVVExperimentTests {
     }
 
     @Test func repeatedAnnouncementDoesNotPushTheFallbackBack() throws {
-        let (_, bridge, clock, _, commands, _) = try armed(.pressToTalk)
+        let (model, bridge, clock, _, commands, _) = try armed(.pressToTalk)
         defer { bridge.stop() }
         bridge.handleControl(Data([0, 4]))
         clock.advance(to: 1_800)
         bridge.handleControl(Data([0, 4]))
         clock.advance(to: 2_120)
         #expect(commands() == [open, open])
+        #expect(model.warmMic != nil) // the warm mic only holds the model weakly
     }
 
     @Test(arguments: ["adopted", "stopped", "disconnected"])
@@ -244,6 +317,7 @@ struct ATVVExperimentTests {
         }
         clock.advance(to: 4_000)
         #expect(commands().filter { $0 == open }.count == 1)
+        withExtendedLifetime(model) {}
     }
 
     @Test func summaryCountsTheWaitForTheFirstAudioAsAGap() async throws {
