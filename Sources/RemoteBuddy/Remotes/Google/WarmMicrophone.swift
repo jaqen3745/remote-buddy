@@ -76,6 +76,9 @@ final class WarmMicrophone {
             }
             return
         }
+        let pressedDuringStream = physical && bridge.streaming && physicalSession != session
+        // A host answer ends the press: the next one may reuse the same session id.
+        if !physical { physicalSession = nil }
         bridge.sessionID = session
         bridge.hostOpenedStream = !physical
         bridge.activeStreamSessionID = session
@@ -90,6 +93,10 @@ final class WarmMicrophone {
             // Physical AUDIO_START can change the session ID without starting a new stream.
             bridge.scheduleAudioStallWatchdog()
         }
+        // The firmware stops a press-to-talk stream on release. Asking for the stream again while
+        // the button is down is meant to make it host-owned. Unverified on hardware; if the stop
+        // still arrives, receivedStop reopens.
+        if pressedDuringStream { bridge.reclaimMicrophoneStream() }
         guard physical, physicalSession != session else { return }
         physicalSession = session
         _ = toggleInput()
@@ -108,7 +115,6 @@ final class WarmMicrophone {
               model.selectedBluetoothBridge === bridge, model.settings.showStatusBarIcon,
               model.currentPermissionSnapshot().canMonitor else { return false }
         renew()
-        if transport == .streaming { segment?.cancel() }
         inputID = UUID()
         bridge.voiceStartNotified = true
         model.bluetoothBridgeDidStartVoice(bridge)
@@ -120,8 +126,10 @@ final class WarmMicrophone {
         let id = inputID
         inputLimit = bridge.scheduleMicrophoneClose(model.settings.voiceAutoStopDuration.timeInterval) { [weak self] in
             guard let self, self.inputID == id else { return }
-            self.stop(reason: "input_limit")
+            self.finishInput()
+            self.scheduleRefresh()
         }
+        scheduleRefresh()
         AppLogger.shared.write("REM MIC input_started lease_minutes=30")
         return true
     }
@@ -137,12 +145,13 @@ final class WarmMicrophone {
         AppLogger.shared.write("REM MIC input_stopped")
     }
 
-    // 0x011B ignores MIC_EXTEND and silently stops near 60 s. Only rotate while idle.
+    // 0x011B ignores MIC_EXTEND and silently stops near 60 s. Rotate at 50 s while idle; during
+    // input wait until 55 s, because a short gap is better than a stream that dies.
     private func scheduleRefresh() {
-        guard let bridge, transport == .streaming, inputID == nil else { return }
-        scheduleSegment(max(0, refreshAt - bridge.nowUptime())) { session in
-            guard let bridge = session.bridge, session.inputID == nil,
-                  session.transport == .streaming else { return }
+        guard let bridge, transport == .streaming else { return }
+        let deadline = inputID == nil ? refreshAt : refreshAt + 5
+        scheduleSegment(max(0, deadline - bridge.nowUptime())) { session in
+            guard let bridge = session.bridge, session.transport == .streaming else { return }
             session.transport = .closing
             if !bridge.requestMicrophoneClose() { session.stop(reason: "rotation_failed") }
         }
@@ -150,7 +159,6 @@ final class WarmMicrophone {
 
     func receivedStop(reason: BluetoothVoiceStopReason) {
         guard let bridge, transport != .settling else { return }
-        let shouldReopen = transport == .closing || physicalSession != nil
         physicalSession = nil
         bridge.cancelStreamStopWatchdog()
         bridge.cancelAudioStallWatchdog()
@@ -159,12 +167,21 @@ final class WarmMicrophone {
         bridge.hostOpenedStream = false
         bridge.activeStreamSessionID = nil
         bridge.audioDecoder.reset()
-        guard shouldReopen, reason == .localStop || reason == .remoteNotification else {
+        // Release of the voice button, or any other button, stops the stream. Keep the lease.
+        guard reason == .localStop || reason == .remoteNotification || reason == .closeUnacknowledged else {
             stop(reason: reason.rawValue)
             return
         }
         transport = .settling
         scheduleSegment(G9N9NSmartToggleState.reopenSettleDelay) { $0.open() }
+    }
+
+    /// No audio arrived for a while: replace the stream instead of giving up the lease.
+    func recoverFromStall() {
+        guard transport != .settling else { return }
+        AppLogger.shared.write("REM MIC stalled action=reopen")
+        transport = .closing
+        receivedStop(reason: .localStop)
     }
 
     func stop(reason: String) {
@@ -176,7 +193,10 @@ final class WarmMicrophone {
         if let bridge, bridge.warmMic === self {
             bridge.requiresExplicitVoiceStart = true
             bridge.warmMic = nil
+            let openInFlight = bridge.hostMicrophoneOpenSentAt != nil
             if transport != .closing && !bridge.localMicrophoneCloseRequested { _ = bridge.requestMicrophoneClose() }
+            // A late answer to that MIC_OPEN must not start an ordinary voice session.
+            if openInFlight { bridge.cancelledMicrophoneOpenAt = bridge.nowUptime() }
             bridge.cancelAudioStallWatchdog()
             bridge.cancelStreamStopWatchdog()
             bridge.cancelMicrophoneOpenFallback()

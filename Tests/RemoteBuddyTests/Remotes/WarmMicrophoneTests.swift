@@ -73,9 +73,10 @@ struct WarmMicrophoneTests {
         await flush()
         #expect(keys() == [true])
         #expect(!model.smartToggle.isActive)
-        bridge.handleControl(Data([0, 2]))
+        #expect(commands() == [open, open]) // reclaim while the button is down
+        bridge.handleControl(Data([0, 2])) // the firmware stops anyway
         clock.advance(to: 1_120)
-        #expect(commands() == [open, open])
+        #expect(commands() == [open, open, open])
         bridge.handleControl(hostStart)
         await flush()
         #expect(keys() == [true])
@@ -84,6 +85,62 @@ struct WarmMicrophoneTests {
         #expect(!model.voiceSession.isActive)
         #expect(model.warmMic != nil)
         #expect(keys() == [true, false])
+    }
+
+    @Test func reclaimedStreamAcceptsASecondPressWithTheSameSessionID() async throws {
+        let (model, bridge, _, flush, _, commands, keys) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        bridge.handleControl(hostStart)
+        let press = Data([0x04, 3, 2, 7])
+        bridge.handleControl(press)
+        bridge.handleControl(hostStart)
+        await flush()
+        #expect(keys() == [true])
+        bridge.handleControl(press)
+        await flush()
+        #expect(!model.voiceSession.isActive && model.warmMic != nil && bridge.streaming)
+        #expect(commands() == [open, open, open])
+    }
+
+    @Test func stopBeforeAnOrdinaryKeyKeepsTheLease() async throws {
+        let (model, bridge, clock, flush, _, commands, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        bridge.handleControl(hostStart)
+        #expect(model.toggleLongRecording())
+        await flush()
+        bridge.handleControl(Data([0, 2]))
+        #expect(model.toggleLongRecording())
+        await flush()
+        clock.advance(to: 1_120)
+        #expect(model.warmMic != nil && !model.voiceSession.isActive)
+        #expect(!model.longRecordingRequested)
+        #expect(commands() == [open, open])
+    }
+
+    @Test func stallAndLongInputReopenInsteadOfEnding() async throws {
+        let (model, bridge, clock, flush, _, commands, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        bridge.handleControl(hostStart)
+        #expect(model.toggleLongRecording())
+        await flush()
+        clock.advance(to: 3_000) // stall watchdog
+        clock.advance(to: 3_120)
+        #expect(model.warmMic != nil && model.voiceSession.isActive)
+        #expect(commands() == [open, close, open])
+        bridge.audioStallTimeout = nil
+        bridge.handleControl(hostStart)
+        clock.advance(to: 58_120) // 55 s after the replacement stream started
+        #expect(commands().last == close)
+        #expect(model.warmMic != nil && model.voiceSession.isActive)
     }
 
     @Test func idleRotationDoesNotExtendThirtyMinuteLease() async throws {

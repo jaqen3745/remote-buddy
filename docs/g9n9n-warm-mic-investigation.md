@@ -30,4 +30,10 @@
 3. **扬声器回放来源未确认。** 测试期间 Remote Buddy 实际启动的输出是 `Remote Buddy Mic Output`，没有观察到它启动内置扬声器。Typeless Helper 同时打开了虚拟麦克风和内置扬声器，但提示音也会使用扬声器。仅凭设备打开记录，无法判断播放的是提示音还是人声。应分别关闭 Typeless 交互声音、换用不监听输入的录音工具做对照，不靠静音整台 Mac 掩盖问题。
 4. **热麦有耗电和断流成本。** 待命重开仍有短暂无音频窗口；输入中不主动重开，长句仍可能碰到固件断流上限。自动化测试验证了计时与音频隔离，没有验证连续 30 分钟的真机收音质量。
 
+## 后续改动（未编译、未上真机）
+
+- `00 02` 是物理语音键松手的通知（见[跨平台抓包](g9n9n-cross-platform-probe-analysis.md)）。热麦中按下语音键时立即补发一次 `MIC_OPEN`，尝试让松手不停流。真机上看日志：`REM MIC reclaim_requested` 之后是否还出现停流和重开。
+- 停流、停滞、关流无回执时重开，保留 30 分钟有效期。
+- 输入中在开麦 55 秒时轮换；单次输入超时只结束输入，不关热麦。
+
 相关实现：[短按判定](../Sources/RemoteBuddy/Remotes/Google/G9N9NSmartToggleSession.swift)、[REM 状态管理](../Sources/RemoteBuddy/Remotes/Google/WarmMicrophone.swift)、[音频隔离](../Sources/RemoteBuddy/Audio/BluetoothAudioPipeline.swift)。硬件对照数据见[同批次实测记录](g9n9n-hardware-debugging.md)。

@@ -45,6 +45,21 @@ extension BluetoothRemoteBridge {
         return true
     }
 
+    /// `MIC_OPEN` while a stream is already running; `requestMicrophoneOpen` rejects that case.
+    func reclaimMicrophoneStream() {
+        guard submitControlWrite(ATVVProtocol.microphoneOpen(
+            version: capabilities.version,
+            codec: capabilities.selectedCodec,
+            mode: .playback
+        )).isAccepted else {
+            AppLogger.shared.write("REM MIC reclaim_write_failed")
+            return
+        }
+        hostMicrophoneOpenSentAt = nowUptime()
+        hostMicrophoneOpenUsedCaptureMode = false
+        AppLogger.shared.write("REM MIC reclaim_requested session=\(sessionID)")
+    }
+
     /// Resends `MIC_OPEN` in Capture mode when the Playback-mode request got no `AUDIO_START`.
     func scheduleCaptureModeMicrophoneOpenFallback() {
         cancelMicrophoneOpenFallback()
@@ -880,7 +895,11 @@ extension BluetoothRemoteBridge {
     }
 
     func stopStreaming(reason: BluetoothVoiceStopReason) {
-        if let warmMic { warmMic.stop(reason: reason.rawValue); return }
+        if let warmMic {
+            if reason == .audioStallTimeout { warmMic.recoverFromStall() }
+            else { warmMic.stop(reason: reason.rawValue) }
+            return
+        }
         recordStreamStop(reason: reason)
         let stop = BluetoothVoiceStop(self)
         activeStreamSessionID = nil
