@@ -158,6 +158,7 @@ final class BluetoothRemoteBridge: NSObject {
     var systemConnectedWakeGate = BluetoothSystemConnectedWakeGate()
     var systemConnectedSettleSatisfied = false
     var remoteWakeStartedAt: TimeInterval?
+    var connectionTiming: DiagnosticTimeline?
     var reconnectWorkItem: DispatchWorkItem?
     let scheduleReconnect: (TimeInterval, DispatchWorkItem) -> Void
     var connectionTimeoutWorkItem: DispatchWorkItem?

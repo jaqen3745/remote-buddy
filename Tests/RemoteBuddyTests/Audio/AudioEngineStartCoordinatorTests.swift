@@ -146,7 +146,8 @@ struct AudioEngineStartCoordinatorTests {
         let output = VirtualAudioOutput(
             logger: logs.append,
             engineStartCoordinator: AudioEngineStartCoordinator(timeout: 0.05),
-            audioGraphFactory: {
+            audioGraphFactory: { recordStage in
+                recordStage("create_engine")
                 let attempt = attempts.increment()
                 if attempt <= 2 {
                     _ = gate.wait(timeout: .now() + 5)
@@ -171,7 +172,7 @@ struct AudioEngineStartCoordinatorTests {
         #expect(firstResults == [false])
         #expect(attempts.current == 2)
         #expect(logs.values.contains {
-            $0.contains("phase=timed_out") && $0.contains("last_stage=build_graph")
+            $0.contains("phase=timed_out") && $0.contains("last_stage=create_engine")
         })
 
         let second = AsyncStream<Bool>.makeStream()

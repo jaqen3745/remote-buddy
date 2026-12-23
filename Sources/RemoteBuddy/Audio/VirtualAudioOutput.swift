@@ -124,7 +124,8 @@ final class VirtualAudioOutput: @unchecked Sendable {
     let engineQueue: DispatchQueue
     let engineQueueKey = DispatchSpecificKey<Void>()
     let engineStartCoordinator: AudioEngineStartCoordinator
-    let audioGraphFactory: @Sendable () throws -> (engine: AVAudioEngine, player: AVAudioPlayerNode)
+    typealias AudioGraphFactory = @Sendable (_ recordStage: (String) -> Void) throws -> (engine: AVAudioEngine, player: AVAudioPlayerNode)
+    let audioGraphFactory: AudioGraphFactory
     var nextConfigurationOperationID: UInt64 = 0
     let outputStateLock = NSLock()
     var outputState = OutputState()
@@ -184,8 +185,11 @@ final class VirtualAudioOutput: @unchecked Sendable {
             qos: .userInitiated
         ),
         engineStartCoordinator: AudioEngineStartCoordinator = AudioEngineStartCoordinator(),
-        audioGraphFactory: @escaping @Sendable () throws -> (engine: AVAudioEngine, player: AVAudioPlayerNode) = {
-            (AVAudioEngine(), AVAudioPlayerNode())
+        audioGraphFactory: @escaping AudioGraphFactory = { recordStage in
+            recordStage("create_engine")
+            let engine = AVAudioEngine()
+            recordStage("create_player")
+            return (engine, AVAudioPlayerNode())
         }
     ) {
         self.logger = logger
@@ -514,8 +518,9 @@ final class VirtualAudioOutput: @unchecked Sendable {
         guard !token.isCancelled else { throw AudioEngineStartError.cancelled }
 
         recordStage("build_graph")
-        let (engine, player) = try audioGraphFactory()
+        let (engine, player) = try audioGraphFactory(recordStage)
         telemetry.recordGraph(engine: engine, player: player)
+        recordStage("attach_player")
         let attached = RemoteBuddyTryAttachAudioPlayer(engine, player)
         recordStage("open_output_unit")
         guard attached, let outputUnit = RemoteBuddyAudioEngineOutputUnit(engine) else {

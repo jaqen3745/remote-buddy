@@ -420,6 +420,7 @@ extension BluetoothRemoteBridge {
             return
         }
         capabilitiesRequested = true
+        connectionTiming?.mark("capabilities_requested")
         lifecycle = .awaitingCapabilities(generation)
         state = .discovering
         AppLogger.shared.write("ATVV CAPABILITIES requested name=\(AppLogger.deviceName(peripheral.name ?? "MI RC"))")
@@ -534,6 +535,7 @@ extension BluetoothRemoteBridge {
                 return
             }
             capabilitiesConfirmed = true
+            connectionTiming?.mark("capabilities_confirmed")
             cancelCapabilitiesRetry()
             finishInitializationIfReady(generation: generation)
         case 0x08:
@@ -782,7 +784,10 @@ extension BluetoothRemoteBridge {
         case .t1Remote: "T1-Remote"
         case .xiaomi: "MI RC"
         }
+        let timing = connectionTiming
+        timing?.mark("ready")
         state = .ready(peripheral.name ?? fallbackName)
+        timing?.mark("ready_delegate_returned")
     }
 
     func scheduleMicrophoneKeepalive() {

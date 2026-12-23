@@ -6,6 +6,14 @@ import Testing
 
 @Suite("Local structured diagnostics")
 struct LocalDiagnosticTests {
+    @Test func mainQueueDelayExcludesTheScheduledIntervalAndClampsEarlyDelivery() {
+        let start = DispatchTime(uptimeNanoseconds: 1_000_000_000)
+        let deadline = start + .milliseconds(50)
+        #expect(DiagnosticTimeline.delayMilliseconds(deadline: deadline, now: start) == 0)
+        #expect(DiagnosticTimeline.delayMilliseconds(deadline: deadline, now: deadline) == 0)
+        #expect(DiagnosticTimeline.delayMilliseconds(deadline: deadline, now: start + .milliseconds(123)) == 73)
+    }
+
     @Test func structuredEventsAreWrittenToTheLocalLog() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

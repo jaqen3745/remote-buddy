@@ -10,11 +10,14 @@ extension BridgeAppModel {
         allowVoiceKeyModeFallback: Bool = true,
         forceRestartMonitors: Bool = false
     ) {
+        let timing = DiagnosticTimeline(label: "HID TIMING")
+        defer { timing.mark("apply_returned") }
         if audio.suspensionState.suspendsHIDMonitoring {
             suspendHIDMonitoring(reason: "system_suspended")
             return
         }
         let permissionSnapshot = currentPermissionSnapshot()
+        timing.mark("permissions_checked")
         let shouldSuppressPowerKey = permissionSnapshot.canMonitor
         appliedHIDPermissionSnapshot = permissionSnapshot
         if !permissionSnapshot.inputMonitoringGranted || !permissionSnapshot.accessibilityGranted {
@@ -38,6 +41,7 @@ extension BridgeAppModel {
             )
         }
         let requestedVoiceKeyMode = settings.effectiveVoiceKeyMode
+        timing.mark("input_source_monitor_configured")
         let accessibilityGranted = permissionSnapshot.accessibilityGranted
         let requestedTapMode = settings.effectiveVoiceTapModeEnabled
         let needsTapController = requestedTapMode || settings.hasAnyEnabledNativeVoiceToggleIntegration

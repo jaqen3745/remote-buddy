@@ -90,6 +90,7 @@ extension BluetoothRemoteBridge: @preconcurrency CBCentralManagerDelegate {
         )
         switch central.state {
         case .poweredOn:
+            connectionTiming?.mark("powered_on")
             applyCentralRecovery(
                 .poweredOn,
                 central: central,
@@ -239,6 +240,7 @@ extension BluetoothRemoteBridge: @preconcurrency CBCentralManagerDelegate {
             AppLogger.shared.write("BLE CONNECT deferred reason=system_suspended")
             return
         }
+        connectionTiming?.mark("connected")
         connectionTimeoutWorkItem?.cancel()
         connectionTimeoutWorkItem = nil
         reconnectPolicy.recordRemoteActivity()
@@ -372,6 +374,7 @@ extension BluetoothRemoteBridge {
             scheduleReconnect(bypassCachedTarget: true)
             return
         }
+        connectionTiming?.mark("services_discovered")
         peripheral.discoverCharacteristics(
             [transmitUUID, audioUUID, controlUUID],
             for: service
@@ -558,6 +561,7 @@ extension BluetoothRemoteBridge {
             scheduleReconnect(bypassCachedTarget: true)
             return
         }
+        connectionTiming?.mark("voice_characteristics_discovered")
         for characteristic in service.characteristics ?? [] {
             switch characteristic.uuid {
             case transmitUUID:

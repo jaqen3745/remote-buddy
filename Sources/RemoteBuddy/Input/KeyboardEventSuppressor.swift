@@ -176,6 +176,7 @@ final class KeyboardEventSuppressor {
         self.runLoopSource = runLoopSource
         self.tapOwner = owner
         EventTapPort.activate(port: eventTap, source: runLoopSource)
+        logger("HID FILTER phase=activated run_loop=main")
         tapReady = true
         creationFailed = false
         registerRevocationGuardIfNeeded()
@@ -237,6 +238,7 @@ final class KeyboardEventSuppressor {
         lifecycle.unlock()
         revocationGuard.unregisterTapReleaseHandler(guardToken)
         let drained = releasePort(port, source)
+        if port != nil { logger("HID FILTER phase=released drained=\(drained)") }
         if generation != nil { onSystemDisabled?() }
         EventTapPort.finalizeOwnerRelease(owner, drained: drained) {
             AppLogger.shared.write(
@@ -303,6 +305,10 @@ final class KeyboardEventSuppressor {
 
     func handle(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            DispatchQueue.main.async {
+                let reason = type == .tapDisabledByTimeout ? "timeout" : "user_input"
+                AppLogger.shared.write("HID FILTER phase=disabled reason=\(reason)")
+            }
             // Gate non-seized HID injection immediately. Leave the port and
             // monitors alive while recovery runs outside this system callback.
             lifecycle.lock()

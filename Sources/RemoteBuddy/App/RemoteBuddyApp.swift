@@ -9,6 +9,7 @@ import ServiceManagement
 enum RemoteBuddyApp {
     @MainActor
     static func main() {
+        let launch = DiagnosticTimeline(label: "APP TIMING")
 #if DEBUG
         if LocalizedUpdateUserDriver.runPreviewIfRequested() { return }
 #endif
@@ -99,8 +100,12 @@ enum RemoteBuddyApp {
             return
         }
 
+        launch.mark("instance_checked")
+        launch.checkMainQueue()
         let application = NSApplication.shared
-        let delegate = RemoteBuddyAppDelegate()
+        launch.mark("application_created")
+        let delegate = RemoteBuddyAppDelegate(launch: launch)
+        launch.mark("delegate_created")
         application.delegate = delegate
         application.appearance = delegate.model.settings.appearanceMode.appKitAppearance
         application.setActivationPolicy(delegate.activationPolicy)
@@ -116,6 +121,13 @@ enum RemoteBuddyApp {
 final class RemoteBuddyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     NSWindowDelegate, SPUUpdaterDelegate, NSMenuItemValidation
 {
+    private let launch: DiagnosticTimeline
+
+    init(launch: DiagnosticTimeline) {
+        self.launch = launch
+        super.init()
+    }
+
     let model = BridgeAppModel()
     let updateInformation = UpdateInformationStore()
     lazy var localization = LocalizationStore(settings: model.settings)
@@ -167,6 +179,7 @@ final class RemoteBuddyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        launch.mark("did_finish_launching")
         model.onboardingWindowIsActive = { [weak self] in
             (self?.isSettingsWindowOpen ?? false) && NSApp.isActive
         }
@@ -189,6 +202,7 @@ final class RemoteBuddyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
         observeUpdatePreferences()
         configureUpdater()
+        launch.mark("updater_configured")
         installTerminationSignalHandlers()
         configureApplicationMenu()
         installApplicationKeyboardShortcuts()
@@ -213,6 +227,7 @@ final class RemoteBuddyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         )
         actionFeedbackWindowCoordinator.start()
         installWorkspaceAudioLifecycleObservers()
+        launch.mark("observers_installed")
 
         if OnboardingLaunchPolicy.shouldStartRuntime(
             isComplete: model.settings.isOnboardingComplete,
@@ -227,6 +242,7 @@ final class RemoteBuddyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             model.recoverHIDAfterCompletedUpdate()
         }
         refreshMenuStatus()
+        launch.mark("runtime_started completed_update=\(completedUpdate)")
 
         let baseLaunchDecision = OnboardingLaunchPolicy.shouldShowMainWindow(
             isComplete: model.settings.isOnboardingComplete,
@@ -247,7 +263,9 @@ final class RemoteBuddyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.launch.mark("settings_begin")
                 self.showSettings()
+                self.launch.mark("settings_end")
             }
         }
     }

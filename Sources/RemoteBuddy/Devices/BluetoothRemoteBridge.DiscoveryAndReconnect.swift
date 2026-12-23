@@ -154,6 +154,8 @@ extension BluetoothRemoteBridge {
         guard central == nil else { return }
         generationCounter &+= 1
         let generation = generationCounter
+        connectionTiming = DiagnosticTimeline(label: "BLE TIMING cycle=\(UUID().uuidString.prefix(8)) generation=\(generation)")
+        connectionTiming?.mark("central_begin")
         lifecycle = .scanning(generation)
         let manager = CBCentralManager(
             delegate: self,
@@ -162,6 +164,7 @@ extension BluetoothRemoteBridge {
         )
         central = manager
         centralGeneration = generation
+        connectionTiming?.mark("central_created")
         if manager.state == .poweredOn {
             transientUnauthorizedRetryCount = 0
             discoverOrScan(using: manager, generation: generation)
@@ -506,6 +509,7 @@ extension BluetoothRemoteBridge {
         lifecycle = .connecting(generation)
         state = .connecting
         startConnectionTimeout(generation: generation)
+        connectionTiming?.mark("connect source=\(source)")
         central.connect(candidate, options: nil)
         AppLogger.shared.write("BLE CONNECTING source=\(source) peripheral=\(candidate.identifier) name=\(AppLogger.deviceName(candidate.name))")
     }
