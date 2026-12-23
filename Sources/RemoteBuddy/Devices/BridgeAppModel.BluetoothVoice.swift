@@ -643,6 +643,7 @@ extension BridgeAppModel {
             samples: samples,
             route: handledByTapMode ? .virtualAudioViaTap : .virtualAudioDirect
         )
+        if enqueued { bridge.warmMic?.noteRoutedAudio() }
         voiceSession.bluetoothVoiceDecodedBatchCount += 1
         voiceSession.bluetoothVoiceDecodedSampleCount += samples.count
         voiceSession.bluetoothVoiceTailDiagnostics.append(samples, at: ProcessInfo.processInfo.systemUptime)

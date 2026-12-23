@@ -16,6 +16,12 @@ final class WarmMicrophone {
     private var segmentID = UUID()
     private var physicalSession: UInt8?
     private(set) var inputID: UUID?
+    // Latency and gap metrics for the current input, measured on audio that is actually used.
+    var log: (String) -> Void = { AppLogger.shared.write($0) }
+    private var inputStartedAt: TimeInterval = 0
+    private var lastDecodedAt: TimeInterval?
+    private var stoppedSinceAudio = false
+    private var routedLogged = false
 
     init(model: BridgeAppModel, bridge: BluetoothRemoteBridge, profileID: UUID) {
         self.model = model
@@ -109,6 +115,10 @@ final class WarmMicrophone {
               model.currentPermissionSnapshot().canMonitor else { return false }
         renew()
         inputID = UUID()
+        inputStartedAt = bridge.nowUptime()
+        lastDecodedAt = nil
+        stoppedSinceAudio = false
+        routedLogged = false
         bridge.voiceStartNotified = true
         model.bluetoothBridgeDidStartVoice(bridge)
         guard model.voiceSession.isActive, model.voiceSession.activeDeviceIdentifier == bridge.deviceIdentifier,
@@ -129,6 +139,12 @@ final class WarmMicrophone {
 
     private func finishInput() {
         guard inputID != nil, let bridge else { return }
+        // A hole that is still open when the input ends has no later batch to report it.
+        let silent = milliseconds(since: lastDecodedAt ?? inputStartedAt)
+        if silent > 100 {
+            log("REM MIC input_end_silent_ms=\(silent) had_audio=\(lastDecodedAt != nil) " +
+                "after_stop=\(stoppedSinceAudio)")
+        }
         inputID = nil
         inputLimit?.cancel()
         bridge.voiceStartNotified = false
@@ -136,6 +152,35 @@ final class WarmMicrophone {
         bridge.lastVoiceStopAt = bridge.nowUptime()
         model?.bluetoothBridgeDidStopVoice(bridge)
         AppLogger.shared.write("REM MIC input_stopped")
+    }
+
+    private func milliseconds(since start: TimeInterval) -> Int {
+        guard let bridge else { return 0 }
+        return Int(((bridge.nowUptime() - start) * 1_000).rounded())
+    }
+
+    /// Decoded audio belonging to the current input, before routing.
+    func noteDecodedAudio() {
+        guard inputID != nil, let bridge else { return }
+        if let lastDecodedAt {
+            let gap = milliseconds(since: lastDecodedAt)
+            if stoppedSinceAudio {
+                log("REM MIC reopen_gap_ms=\(gap)")
+            } else if gap > 100 {
+                log("REM MIC decoded_gap_ms=\(gap)")
+            }
+        } else {
+            log("REM MIC first_audio_ms=\(milliseconds(since: inputStartedAt))")
+        }
+        lastDecodedAt = bridge.nowUptime()
+        stoppedSinceAudio = false
+    }
+
+    /// The first batch the audio route accepted, including any wait for the audio engine.
+    func noteRoutedAudio() {
+        guard inputID != nil, !routedLogged else { return }
+        routedLogged = true
+        log("REM MIC first_routed_ms=\(milliseconds(since: inputStartedAt))")
     }
 
     // 0x011B ignores MIC_EXTEND and silently stops near 60 s. Rotate at 50 s while idle; during
@@ -153,6 +198,7 @@ final class WarmMicrophone {
     func receivedStop(reason: BluetoothVoiceStopReason) {
         guard let bridge, transport != .settling else { return }
         physicalSession = nil
+        if inputID != nil { stoppedSinceAudio = true }
         bridge.cancelStreamStopWatchdog()
         bridge.cancelAudioStallWatchdog()
         bridge.clearHostMicrophoneOpenRequest()

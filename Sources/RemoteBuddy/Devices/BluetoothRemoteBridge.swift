@@ -193,6 +193,7 @@ final class BluetoothRemoteBridge: NSObject {
     let audioDecoder: BluetoothAudioPipeline
     var warmMic: WarmMicrophone?
     var lastAudioPacketAt: TimeInterval?
+    var lastAudioPacketDuringInput = false
     // A late standby packet must not enter the implicit voice-start path after cancellation.
     var requiresExplicitVoiceStart = false
     var voiceStartNotified = false

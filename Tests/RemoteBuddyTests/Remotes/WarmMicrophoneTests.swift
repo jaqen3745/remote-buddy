@@ -124,6 +124,32 @@ struct WarmMicrophoneTests {
         #expect(model.warmMic != nil && model.voiceSession.isActive)
     }
 
+    @Test func logsStartLatencyReopenGapAndSilentTail() async throws {
+        let (model, bridge, clock, flush, _, _, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        var lines: [String] = []
+        model.warmMic?.log = { lines.append($0) }
+        bridge.handleControl(hostStart)
+        #expect(model.toggleLongRecording())
+        clock.advance(to: 1_200)
+        bridge.handleAudio(frame)
+        await flush()
+        #expect(lines.contains("REM MIC first_audio_ms=200"))
+        bridge.handleControl(Data([0, 2]))
+        clock.advance(to: 1_320)
+        bridge.handleControl(hostStart)
+        clock.advance(to: 2_600)
+        bridge.handleAudio(frame)
+        await flush()
+        #expect(lines.contains("REM MIC reopen_gap_ms=1400"))
+        clock.advance(to: 3_000)
+        #expect(model.toggleLongRecording())
+        #expect(lines.contains("REM MIC input_end_silent_ms=400 had_audio=true after_stop=false"))
+    }
+
     @Test func idleRotationDoesNotExtendThirtyMinuteLease() async throws {
         let (model, bridge, clock, flush, _, commands, keys) = try makeChromecastSmartToggleFixture()
         defer { bridge.stop() }

@@ -985,6 +985,7 @@ extension BluetoothRemoteBridge {
             muted: warmMic != nil && inputID == nil
         ) { [weak self] samples in
             guard let self, self.warmMic?.inputID == inputID else { return }
+            self.warmMic?.noteDecodedAudio()
             self.delegate?.bluetoothBridge(self, didDecode: samples)
         }
         if !accepted {
@@ -994,17 +995,20 @@ extension BluetoothRemoteBridge {
         }
     }
 
-    /// Packet-to-packet silence while warm, measured across stops and reopens.
+    /// Raw packet-to-packet silence while warm, including packets that are then dropped.
+    /// The `decoded_gap_ms` / `reopen_gap_ms` lines cover audio that is actually used.
     private func logWarmAudioGap() {
         guard let warmMic else { return }
         let now = nowUptime()
         if let last = lastAudioPacketAt, now - last > 0.1 {
             AppLogger.shared.write(
                 "REM MIC audio_gap_ms=\(Int(((now - last) * 1_000).rounded())) " +
-                    "input=\(warmMic.inputID != nil) streaming=\(streaming)"
+                    "input_before=\(lastAudioPacketDuringInput) input=\(warmMic.inputID != nil) " +
+                    "streaming=\(streaming)"
             )
         }
         lastAudioPacketAt = now
+        lastAudioPacketDuringInput = warmMic.inputID != nil
     }
 
     func rejectUnsupportedAudio(_ message: LocalizedMessage) {
