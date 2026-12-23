@@ -256,6 +256,8 @@ final class BluetoothRemoteBridge: NSObject {
     var hostMicrophoneOpenSentAt: TimeInterval?
     var hostMicrophoneOpenUsedCaptureMode = false
     var hostOpenedStream = false
+    var segmentRotationTimer: ScheduledOperation?
+    var segmentRotation: SegmentRotation?
     /// Set once this connection answered only the Capture-mode `MIC_OPEN` fallback.
     var prefersCaptureModeMicrophoneOpen = false
     var sessionID: UInt8 = 0

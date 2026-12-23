@@ -315,6 +315,8 @@ final class BridgeAppModel: ObservableObject, BluetoothRemoteBridgeDelegate {
     var pendingTemporaryVoiceShortcut: (state: VoiceShortcutState, resetGeneration: UInt64, completion: (Bool) -> Void)?
     weak var longRecordingBridge: BluetoothRemoteBridge?
     var longRecordingRequested = false
+    /// Set when the remote itself ended a long recording, see `toggleLongRecording`.
+    var longRecordingRemoteStop: (bridge: BluetoothRemoteBridge, at: TimeInterval)?
     var longRecordingGeneration: UInt64 = 0
     var longRecordingOpenTimer: DispatchSourceTimer?
     var longRecordingCloseTimer: DispatchSourceTimer?

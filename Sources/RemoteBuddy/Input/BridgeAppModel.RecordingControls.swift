@@ -11,6 +11,16 @@ extension BridgeAppModel {
             stopLongRecording(reason: "button_toggle")
             return true
         }
+        // Some firmware sends AUDIO_STOP just before the report for the key that was pressed.
+        // That press already stopped the recording; it must not start the next one.
+        if let remoteStop = longRecordingRemoteStop {
+            longRecordingRemoteStop = nil
+            if remoteStop.bridge === selectedBluetoothBridge,
+               remoteStop.bridge.nowUptime() - remoteStop.at < 0.5 {
+                AppLogger.shared.write("LONG RECORDING toggle_consumed reason=remote_stop_preceded_key")
+                return true
+            }
+        }
         guard isConnected,
               !voiceSession.isActive,
               !smartToggle.isActive,

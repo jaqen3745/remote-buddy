@@ -130,6 +130,8 @@ extension BluetoothRemoteBridge {
 
     @discardableResult
     func requestMicrophoneClose() -> Bool {
+        let abandonedOpen = cancelSegmentRotation()
+        defer { if abandonedOpen { cancelledMicrophoneOpenAt = nowUptime() } }
         guard microphoneOpened || streaming || microphoneClosePending else { return true }
         localMicrophoneCloseRequested = true
         microphoneKeepalive?.cancel()
@@ -198,13 +200,17 @@ extension BluetoothRemoteBridge {
 
     func scheduleAudioStallWatchdog() {
         cancelAudioStallWatchdog()
-        guard let timeout = audioStallTimeout,
-              timeout > 0,
+        guard let baseTimeout = audioStallTimeout,
+              baseTimeout > 0,
               streaming,
               !microphoneClosePending,
               streamStopWatchdog == nil,
               let generation = currentGeneration()
         else { return }
+        // A segment boundary is silent for longer than a healthy stream ever is.
+        let timeout = segmentRotation?.awaitingStart == true
+            ? max(baseTimeout, Self.segmentReopenTimeout)
+            : baseTimeout
         let token = UUID()
         let expectedSession = sessionID
         audioStallWatchdogToken = token
@@ -269,6 +275,7 @@ extension BluetoothRemoteBridge {
     }
 
     func suspendVoiceTransferState() {
+        cancelSegmentRotation()
         recordStreamStop(reason: .systemSuspended)
         let needsReconnect = microphoneClosePending ||
             microphoneOpened ||
@@ -306,6 +313,7 @@ extension BluetoothRemoteBridge {
     }
 
     func resetSession(reason: BluetoothVoiceStopReason) {
+        cancelSegmentRotation()
         recordStreamStop(reason: reason)
         cancelAudioStallWatchdog()
         cancelMicrophoneCloseWatchdog()
@@ -631,6 +639,13 @@ extension BluetoothRemoteBridge {
                 return
             }
             cancelledMicrophoneOpenAt = nil
+            if answersHostOpen, consumeSegmentStart(
+                sessionID: receivedSessionID,
+                explicitSessionID: explicitSessionID,
+                capabilities: candidate
+            ) {
+                return
+            }
             if delegate?.bluetoothBridgeShouldStopToggleVoiceOnRemoteAudioStart(
                 self,
                 interaction: answersHostOpen ? 0x00 : incomingInteraction,
@@ -690,6 +705,7 @@ extension BluetoothRemoteBridge {
             hostOpenedStream = answersHostOpen
             if let explicitSessionID { activeStreamSessionID = explicitSessionID }
             startStreaming(initiatedByPhysicalPress: initiatedByPhysicalPress)
+            scheduleSegmentRotation()
             if answersHostOpen {
                 AppLogger.shared.write(
                     "ATVV MIC_OPEN answered session=\(receivedSessionID) " +
@@ -698,6 +714,7 @@ extension BluetoothRemoteBridge {
             }
         case 0x00:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
+            if consumeSegmentStop(reasonByte: bytes.count > 1 ? bytes[1] : nil) { return }
             let stopReason: BluetoothVoiceStopReason = (bytes.count > 1 && bytes[1] == 0x00)
                 ? .localStop
                 : .remoteNotification
@@ -859,6 +876,7 @@ extension BluetoothRemoteBridge {
     }
 
     func stopStreaming(reason: BluetoothVoiceStopReason) {
+        if cancelSegmentRotation() { cancelledMicrophoneOpenAt = nowUptime() }
         recordStreamStop(reason: reason)
         let stop = BluetoothVoiceStop(self)
         activeStreamSessionID = nil

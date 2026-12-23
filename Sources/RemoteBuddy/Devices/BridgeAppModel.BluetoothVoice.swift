@@ -449,6 +449,9 @@ extension BridgeAppModel {
         voiceSession.commandAudio.cancel()
         if longRecordingBridge === bridge {
             if longRecordingRequested {
+                if stop.reason == .remoteNotification {
+                    longRecordingRemoteStop = (bridge, bridge.nowUptime())
+                }
                 finishLongRecording(reason: "remote_stop")
             } else if longRecordingCloseTimer != nil {
                 finishLongRecording(reason: "close_confirmed")
