@@ -23,6 +23,7 @@ final class WarmMicrophone {
     private var stoppedSinceAudio = false
     private var routedLogged = false
     private var startedDuringReopen = false
+    private var closeFallbackArmed = false
     /// Replacements forced by a stop or a stall since the last audio packet.
     private var reopensWithoutAudio = 0
     private static let maximumReopensWithoutAudio = 5
@@ -126,6 +127,8 @@ final class WarmMicrophone {
         startedDuringReopen = transport != .streaming
         bridge.voiceStartNotified = true
         model.bluetoothBridgeDidStartVoice(bridge)
+        // A synchronous failure already dropped this input through inputFailed; keep standby.
+        if inputID == nil { return false }
         guard model.voiceSession.isActive, model.voiceSession.activeDeviceIdentifier == bridge.deviceIdentifier,
               model.warmMic === self, bridge.warmMic === self else {
             stop(reason: "input_rejected")
@@ -209,9 +212,14 @@ final class WarmMicrophone {
         // While our MIC_CLOSE is in flight a 00 02 is not its ack. Give the 00 00 time to arrive,
         // or it would later tear down the replacement stream.
         if transport == .closing, reason == .remoteNotification {
-            scheduleSegment(0.5) { $0.receivedStop(reason: .localStop) }
+            // Armed once per close: repeated 00 02 must not keep pushing it back.
+            if !closeFallbackArmed {
+                closeFallbackArmed = true
+                scheduleSegment(0.5) { $0.receivedStop(reason: .localStop) }
+            }
             return
         }
+        closeFallbackArmed = false
         bridge.cancelStreamStopWatchdog()
         bridge.cancelAudioStallWatchdog()
         bridge.clearHostMicrophoneOpenRequest()

@@ -949,6 +949,8 @@ extension BluetoothRemoteBridge {
             return
         }
         cancelledMicrophoneOpenAt = nil
+        // An empty packet carries no audio and must not count as the stream being alive.
+        if data.isEmpty, warmMic != nil { return }
         logWarmAudioGap()
         if !streaming {
             guard warmMic == nil, !requiresExplicitVoiceStart else { return }
@@ -973,7 +975,7 @@ extension BluetoothRemoteBridge {
             AppLogger.shared.write("ATVV STREAM implicit_audio_race")
         }
         streamAudioPacketCount += 1
-        if !data.isEmpty { warmMic?.noteAudioPacket() }
+        warmMic?.noteAudioPacket()
         scheduleAudioStallWatchdog()
 
         let inputID = warmMic?.inputID
