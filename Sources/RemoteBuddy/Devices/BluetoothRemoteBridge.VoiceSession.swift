@@ -45,21 +45,6 @@ extension BluetoothRemoteBridge {
         return true
     }
 
-    /// `MIC_OPEN` while a stream is already running; `requestMicrophoneOpen` rejects that case.
-    func reclaimMicrophoneStream() {
-        guard submitControlWrite(ATVVProtocol.microphoneOpen(
-            version: capabilities.version,
-            codec: capabilities.selectedCodec,
-            mode: .playback
-        )).isAccepted else {
-            AppLogger.shared.write("REM MIC reclaim_write_failed")
-            return
-        }
-        hostMicrophoneOpenSentAt = nowUptime()
-        hostMicrophoneOpenUsedCaptureMode = false
-        AppLogger.shared.write("REM MIC reclaim_requested session=\(sessionID)")
-    }
-
     /// Resends `MIC_OPEN` in Capture mode when the Playback-mode request got no `AUDIO_START`.
     func scheduleCaptureModeMicrophoneOpenFallback() {
         cancelMicrophoneOpenFallback()
@@ -964,6 +949,7 @@ extension BluetoothRemoteBridge {
             return
         }
         cancelledMicrophoneOpenAt = nil
+        logWarmAudioGap()
         if !streaming {
             guard warmMic == nil, !requiresExplicitVoiceStart else { return }
             let receivedAt = nowUptime()
@@ -1006,6 +992,19 @@ extension BluetoothRemoteBridge {
             _ = requestMicrophoneClose()
             stopStreaming(reason: .decodeBacklog)
         }
+    }
+
+    /// Packet-to-packet silence while warm, measured across stops and reopens.
+    private func logWarmAudioGap() {
+        guard let warmMic else { return }
+        let now = nowUptime()
+        if let last = lastAudioPacketAt, now - last > 0.1 {
+            AppLogger.shared.write(
+                "REM MIC audio_gap_ms=\(Int(((now - last) * 1_000).rounded())) " +
+                    "input=\(warmMic.inputID != nil) streaming=\(streaming)"
+            )
+        }
+        lastAudioPacketAt = now
     }
 
     func rejectUnsupportedAudio(_ message: LocalizedMessage) {

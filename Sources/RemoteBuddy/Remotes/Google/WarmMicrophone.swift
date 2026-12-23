@@ -76,9 +76,6 @@ final class WarmMicrophone {
             }
             return
         }
-        let pressedDuringStream = physical && bridge.streaming && physicalSession != session
-        // A host answer ends the press: the next one may reuse the same session id.
-        if !physical { physicalSession = nil }
         bridge.sessionID = session
         bridge.hostOpenedStream = !physical
         bridge.activeStreamSessionID = session
@@ -93,10 +90,6 @@ final class WarmMicrophone {
             // Physical AUDIO_START can change the session ID without starting a new stream.
             bridge.scheduleAudioStallWatchdog()
         }
-        // The firmware stops a press-to-talk stream on release. Asking for the stream again while
-        // the button is down is meant to make it host-owned. Unverified on hardware; if the stop
-        // still arrives, receivedStop reopens.
-        if pressedDuringStream { bridge.reclaimMicrophoneStream() }
         guard physical, physicalSession != session else { return }
         physicalSession = session
         _ = toggleInput()
@@ -190,6 +183,7 @@ final class WarmMicrophone {
         segment?.cancel()
         inputLimit?.cancel()
         model.warmMic = nil
+        bridge?.lastAudioPacketAt = nil
         if let bridge, bridge.warmMic === self {
             bridge.requiresExplicitVoiceStart = true
             bridge.warmMic = nil

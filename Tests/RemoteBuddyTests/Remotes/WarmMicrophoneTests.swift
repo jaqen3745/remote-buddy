@@ -73,10 +73,9 @@ struct WarmMicrophoneTests {
         await flush()
         #expect(keys() == [true])
         #expect(!model.smartToggle.isActive)
-        #expect(commands() == [open, open]) // reclaim while the button is down
-        bridge.handleControl(Data([0, 2])) // the firmware stops anyway
+        bridge.handleControl(Data([0, 2]))
         clock.advance(to: 1_120)
-        #expect(commands() == [open, open, open])
+        #expect(commands() == [open, open])
         bridge.handleControl(hostStart)
         await flush()
         #expect(keys() == [true])
@@ -85,24 +84,6 @@ struct WarmMicrophoneTests {
         #expect(!model.voiceSession.isActive)
         #expect(model.warmMic != nil)
         #expect(keys() == [true, false])
-    }
-
-    @Test func reclaimedStreamAcceptsASecondPressWithTheSameSessionID() async throws {
-        let (model, bridge, _, flush, _, commands, keys) = try makeChromecastSmartToggleFixture()
-        defer { bridge.stop() }
-        bridge.deviceInformation.hidVersion = 0x011B
-        let id = try #require(model.settings.selectedRemoteProfileID)
-        #expect(model.startWarmMic(for: id))
-        bridge.handleControl(hostStart)
-        let press = Data([0x04, 3, 2, 7])
-        bridge.handleControl(press)
-        bridge.handleControl(hostStart)
-        await flush()
-        #expect(keys() == [true])
-        bridge.handleControl(press)
-        await flush()
-        #expect(!model.voiceSession.isActive && model.warmMic != nil && bridge.streaming)
-        #expect(commands() == [open, open, open])
     }
 
     @Test func stopBeforeAnOrdinaryKeyKeepsTheLease() async throws {
