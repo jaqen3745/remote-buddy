@@ -1247,6 +1247,13 @@
 "warm_mic.live" = "Mic on · Dictating";
 "warm_mic.help" = "The remote captures continuously and uses more battery. Standby audio is discarded, never saved or sent to dictation. Press Voice or a mapped Toggle Continuous Recording button to start input, then press again to stop. Each start resets the 30-minute timer. Standby briefly cycles the mic. Sleep or disconnection turns it off.";
 "warm_mic.indicator_required" = "Show the menu bar icon in General to see the live mic status and turn it off at any time.";
+"warm_mic.experiment.title" = "Protocol experiment (0x011B)";
+"warm_mic.experiment.control" = "Control · Hold-to-Talk offered (03)";
+"warm_mic.experiment.on_request" = "On-request only (00)";
+"warm_mic.experiment.press_to_talk" = "Press-to-Talk and On-request (01)";
+"warm_mic.experiment.capture_open" = "Control with Capture-mode open (0C 01)";
+"warm_mic.experiment.no_get_caps" = "Listen only, no GET_CAPS (no voice input)";
+"warm_mic.experiment.help" = "For protocol tests; keep Control for normal use. Changing it reconnects the remote. With On-request or Press-to-Talk, the Voice button works only while Warm Mic is on, unless the remote still reports Hold-to-Talk.";
 "connection.g9n9n.voice_button_mode.hold" = "Hold to Talk";
 "connection.g9n9n.voice_button_mode.smart_toggle" = "Smart Toggle";
 "connection.g9n9n.voice_button_mode.hold_help" = "Hold the Google Assistant voice button to speak and release to stop.";

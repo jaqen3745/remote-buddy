@@ -54,6 +54,19 @@ final class BluetoothAudioPipeline: @unchecked Sendable {
         return true
     }
 
+    /// The remote started a new stream inside the same voice session.
+    func restartCodec() {
+        let token: UInt64? = lock.withLock { active ? generation : nil }
+        guard let token else { return }
+        queue.async { [self] in
+            guard isCurrent(token) else { return }
+            decoder.reset()
+            _ = decoder.beginStream()
+            mutedFragment = false
+            lock.withLock { if generation == token { fragmentBytes = 0 } }
+        }
+    }
+
     func endStream(
         frameSize: Int = 120,
         sampleRate: Double = 16_000,

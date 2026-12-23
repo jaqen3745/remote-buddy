@@ -40,4 +40,6 @@
 - 上文“不定时切断正在说的话”“输入中不主动重开”描述的是旧版本；现在输入中会在开麦 55 秒时轮换。
 - 待测：用普通键（映射为「切换持续录音」）开始和结束输入，看是否仍有 `00 02` 和空洞。
 
+语音键的协议对照实验（On-request、Press-to-Talk 等）见[实验步骤](g9n9n-atvv-experiment.md)。
+
 相关实现：[短按判定](../Sources/RemoteBuddy/Remotes/Google/G9N9NSmartToggleSession.swift)、[REM 状态管理](../Sources/RemoteBuddy/Remotes/Google/WarmMicrophone.swift)、[音频隔离](../Sources/RemoteBuddy/Audio/BluetoothAudioPipeline.swift)。硬件对照数据见[同批次实测记录](g9n9n-hardware-debugging.md)。

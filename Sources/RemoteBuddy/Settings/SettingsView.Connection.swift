@@ -279,9 +279,12 @@ extension SettingsView {
                 }
                 if profile.model == .chromecastVoiceRemote,
                    let identifier = profile.bluetoothIdentifier,
-                   model.remoteDeviceInformation[identifier]?.hidVersion == 0x011B || model.warmMic?.profileID == profile.id {
+                   model.remoteDeviceInformation[identifier]?.hidVersion == 0x011B ||
+                   model.warmMic?.profileID == profile.id ||
+                   settings.atvvExperiment(forBluetoothIdentifier: identifier) != .control {
                     Divider()
                     warmMicControls(profile)
+                    atvvExperimentPicker(identifier)
                 }
             }
         }
@@ -334,6 +337,23 @@ extension SettingsView {
                     !model.isRemoteConnected(profile.id) || !inputMonitoringGranted || !accessibilityGranted))
             }
             Text(localization.text(settings.showStatusBarIcon ? "warm_mic.help" : "warm_mic.indicator_required"))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func atvvExperimentPicker(_ identifier: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(localization.text("warm_mic.experiment.title"), selection: Binding(
+                get: { settings.atvvExperiment(forBluetoothIdentifier: identifier) },
+                set: { model.setATVVExperiment($0, forBluetoothIdentifier: identifier) }
+            )) {
+                ForEach(ATVVExperiment.allCases, id: \.self) { experiment in
+                    Text(localization.text(experiment.localizationKey)).tag(experiment)
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(model.warmMic != nil || model.isVoiceConfigurationBusy)
+            Text(localization.text("warm_mic.experiment.help"))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

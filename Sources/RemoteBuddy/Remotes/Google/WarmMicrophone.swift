@@ -23,7 +23,15 @@ final class WarmMicrophone {
     private var stoppedSinceAudio = false
     private var routedLogged = false
     private var startedDuringReopen = false
+    private var packetLogged = false
+    private var decodedSampleCount = 0
+    private var maximumGap = 0
+    private var remoteStopCount = 0
     private var closeFallbackArmed = false
+    private var lastPressAt: TimeInterval?
+    private var awaitingReplacement = false
+    /// `08` and `AUDIO_START` can both report one press.
+    private static let duplicatePressMilliseconds = 500
     /// Replacements forced by a stop or a stall since the last audio packet.
     private var reopensWithoutAudio = 0
     private static let maximumReopensWithoutAudio = 5
@@ -77,40 +85,127 @@ final class WarmMicrophone {
         }
     }
 
-    /// Only a physical start (03), never a host-open answer (00), can switch input on.
-    func receivedStart(physical: Bool, session: UInt8) {
+    /// Only a button start, never a host-open answer (00), can switch input on. `outlivesRelease`
+    /// marks a press-to-talk stream: it replaces ours and keeps running after the button.
+    func receivedStart(physical: Bool, session: UInt8, outlivesRelease: Bool = false, reason: UInt8? = nil) {
         guard let bridge else { return }
+        log("REM MIC audio_start reason=\(Self.hex(reason)) stream=\(session)")
+        let pressed = physical && physicalSession != session
         if transport == .closing || transport == .settling {
-            if physical, physicalSession != session {
-                physicalSession = session
-                _ = toggleInput()
+            guard outlivesRelease else {
+                if pressed {
+                    physicalSession = session
+                    buttonPressed(reason: reason)
+                }
+                return
             }
-            return
+            // Our pending MIC_CLOSE names the old stream, so it cannot close this one.
+            adoptOverClose()
         }
+        let replaced = bridge.streaming &&
+            (awaitingReplacement || (outlivesRelease && bridge.activeStreamSessionID != session))
+        awaitingReplacement = false
         bridge.sessionID = session
         bridge.hostOpenedStream = !physical
         bridge.activeStreamSessionID = session
         if !bridge.streaming {
             bridge.startStreaming(initiatedByPhysicalPress: false)
             transport = .streaming
-            segment?.cancel()
-            refreshAt = bridge.nowUptime() + 50
-            scheduleRefresh()
+            startSegmentClock()
             AppLogger.shared.write("REM MIC transport_ready")
+        } else if replaced {
+            // A new stream restarts the remote's encoder and its own timeout.
+            bridge.audioDecoder.restartCodec()
+            transport = .streaming
+            startSegmentClock()
+            bridge.scheduleAudioStallWatchdog()
         } else {
             // Physical AUDIO_START can change the session ID without starting a new stream.
             bridge.scheduleAudioStallWatchdog()
         }
-        guard physical, physicalSession != session else { return }
+        guard pressed else { return }
         physicalSession = session
+        buttonPressed(reason: reason)
+    }
+
+    private func startSegmentClock() {
+        guard let bridge else { return }
+        segment?.cancel()
+        refreshAt = bridge.nowUptime() + 50
+        scheduleRefresh()
+    }
+
+    private func adoptOverClose() {
+        guard let bridge else { return }
+        segment?.cancel()
+        closeFallbackArmed = false
+        bridge.cancelStreamStopWatchdog()
+        bridge.cancelMicrophoneCloseWatchdog()
+        bridge.microphoneClosePending = false
+        bridge.microphoneCloseSessionID = nil
+        bridge.localMicrophoneCloseRequested = false
+        bridge.microphoneOpened = true
+        transport = .streaming
+    }
+
+    /// `AUDIO_STOP 04`: an `AUDIO_START` follows, so keep decoding and do not reopen.
+    func streamWillBeReplaced() {
+        guard let bridge, transport != .settling else { return }
+        if transport == .closing { adoptOverClose() }
+        // The announced stream is a new press even if the firmware reuses the id.
+        physicalSession = nil
+        awaitingReplacement = true
+        bridge.cancelAudioStallWatchdog()
+        scheduleSegment(1) { session in
+            session.awaitingReplacement = false
+            session.receivedStop(reason: .remoteNotification)
+        }
+    }
+
+    /// `START_SEARCH` is the button in the on-request model. Otherwise ignored, as before.
+    func receivedStartSearch() {
+        guard bridge?.atvvExperiment.acceptsTogglePresses == true else {
+            log("REM MIC start_search ignored")
+            return
+        }
+        togglePress(source: "start_search")
+    }
+
+    private func buttonPressed(reason: UInt8?) {
+        let source = "audio_start_\(Self.hex(reason))"
+        if bridge?.atvvExperiment.acceptsTogglePresses == true {
+            togglePress(source: source)
+        } else {
+            log("REM MIC press source=\(source)")
+            _ = toggleInput()
+        }
+    }
+
+    private func togglePress(source: String) {
+        guard let bridge else { return }
+        let since = lastPressAt.map { milliseconds(since: $0) }
+        if let since, since < Self.duplicatePressMilliseconds {
+            log("REM MIC press source=\(source) ignored=duplicate since_previous_ms=\(since)")
+            return
+        }
+        lastPressAt = bridge.nowUptime()
+        log("REM MIC press source=\(source) since_previous_ms=\(since.map { String($0) } ?? "none")")
         _ = toggleInput()
+    }
+
+    func noteStop(reasonByte: UInt8?) {
+        log("REM MIC audio_stop reason=\(Self.hex(reasonByte)) input=\(inputID != nil)")
+    }
+
+    private static func hex(_ value: UInt8?) -> String {
+        value.map { String(format: "0x%02X", $0) } ?? "none"
     }
 
     @discardableResult
     func toggleInput() -> Bool {
         guard let bridge, let model, bridge.warmMic === self, model.warmMic === self else { return false }
         if inputID != nil {
-            finishInput()
+            finishInput(end: "toggle")
             scheduleRefresh()
             return true
         }
@@ -125,6 +220,10 @@ final class WarmMicrophone {
         stoppedSinceAudio = false
         routedLogged = false
         startedDuringReopen = transport != .streaming
+        packetLogged = false
+        decodedSampleCount = 0
+        maximumGap = 0
+        remoteStopCount = 0
         bridge.voiceStartNotified = true
         model.bluetoothBridgeDidStartVoice(bridge)
         // A synchronous failure already dropped this input through inputFailed; keep standby.
@@ -137,7 +236,7 @@ final class WarmMicrophone {
         let id = inputID
         inputLimit = bridge.scheduleMicrophoneClose(model.settings.voiceAutoStopDuration.timeInterval) { [weak self] in
             guard let self, self.inputID == id else { return }
-            self.finishInput()
+            self.finishInput(end: "limit")
             self.scheduleRefresh()
         }
         scheduleRefresh()
@@ -145,7 +244,7 @@ final class WarmMicrophone {
         return true
     }
 
-    private func finishInput() {
+    private func finishInput(end: String) {
         guard inputID != nil, let bridge else { return }
         // A hole that is still open when the input ends has no later batch to report it.
         let silent = milliseconds(since: lastDecodedAt ?? inputStartedAt)
@@ -153,6 +252,7 @@ final class WarmMicrophone {
             log("REM MIC input_end_silent_ms=\(silent) had_audio=\(lastDecodedAt != nil) " +
                 "after_stop=\(stoppedSinceAudio)")
         }
+        logSummary(end: end)
         inputID = nil
         inputLimit?.cancel()
         bridge.voiceStartNotified = false
@@ -167,11 +267,23 @@ final class WarmMicrophone {
         return Int(((bridge.nowUptime() - start) * 1_000).rounded())
     }
 
+    /// One line per input to judge a variant: audio keeps arriving and the second press ends it.
+    private func logSummary(end: String) {
+        let silent = milliseconds(since: lastDecodedAt ?? inputStartedAt)
+        // Decoder output is always 16 kHz, so 16 samples are one millisecond.
+        log("REM MIC input_summary variant=\(bridge?.atvvExperiment.rawValue ?? "none") " +
+            "actual_model=\(Self.hex(bridge?.capabilities.interaction)) " +
+            "duration_ms=\(milliseconds(since: inputStartedAt)) audio_ms=\(decodedSampleCount / 16) " +
+            "max_gap_ms=\(max(maximumGap, silent)) remote_stops=\(remoteStopCount) end=\(end)")
+    }
+
     /// Decoded audio belonging to the current input, before routing.
-    func noteDecodedAudio() {
+    func noteDecodedAudio(sampleCount: Int) {
         guard inputID != nil, let bridge else { return }
+        decodedSampleCount += sampleCount
         if let lastDecodedAt {
             let gap = milliseconds(since: lastDecodedAt)
+            maximumGap = max(maximumGap, gap)
             if stoppedSinceAudio {
                 log("REM MIC reopen_gap_ms=\(gap)")
             } else if gap > 100 {
@@ -208,7 +320,11 @@ final class WarmMicrophone {
     func receivedStop(reason: BluetoothVoiceStopReason) {
         guard let bridge, transport != .settling else { return }
         physicalSession = nil
-        if inputID != nil { stoppedSinceAudio = true }
+        awaitingReplacement = false
+        if inputID != nil {
+            stoppedSinceAudio = true
+            if reason == .remoteNotification { remoteStopCount += 1 }
+        }
         // While our MIC_CLOSE is in flight a 00 02 is not its ack. Give the 00 00 time to arrive,
         // or it would later tear down the replacement stream.
         if transport == .closing, reason == .remoteNotification {
@@ -260,11 +376,15 @@ final class WarmMicrophone {
     /// Tail packets of a stream that is being closed do not prove the replacement works.
     func noteAudioPacket() {
         if transport == .streaming { reopensWithoutAudio = 0 }
+        guard inputID != nil, !packetLogged else { return }
+        packetLogged = true
+        log("REM MIC first_packet_ms=\(milliseconds(since: inputStartedAt))")
     }
 
     /// The app already tore this input down (output or voice key failure). Stay in standby.
     func inputFailed() {
         guard inputID != nil else { return }
+        logSummary(end: "failed")
         inputID = nil
         inputLimit?.cancel()
         bridge?.voiceStartNotified = false
@@ -291,7 +411,7 @@ final class WarmMicrophone {
             bridge.cancelMicrophoneOpenFallback()
             bridge.audioDecoder.reset()
             bridge.activeStreamSessionID = nil
-            finishInput()
+            finishInput(end: reason)
         }
         AppLogger.shared.write("REM MIC stopped reason=\(reason)")
     }

@@ -1249,6 +1249,13 @@
 "warm_mic.live" = "热麦输入中";
 "warm_mic.help" = "开启后遥控器会持续采音，更耗电。待命音频直接丢弃，不保存、不送入输入法。按语音键或映射的「切换持续录音」开始输入，再按停止。每次开始输入重新计时 30 分钟。待命时会短暂重开麦克风，休眠或断连自动关闭。";
 "warm_mic.indicator_required" = "请先在通用设置中显示菜单栏图标，以便查看热麦状态并随时关闭。";
+"warm_mic.experiment.title" = "协议对照实验（0x011B）";
+"warm_mic.experiment.control" = "对照 · 声明支持按住说话（03）";
+"warm_mic.experiment.on_request" = "仅 On-request（00）";
+"warm_mic.experiment.press_to_talk" = "Press-to-Talk 和 On-request（01）";
+"warm_mic.experiment.capture_open" = "对照 + Capture 模式开麦（0C 01）";
+"warm_mic.experiment.no_get_caps" = "只监听，不发 GET_CAPS（不能语音输入）";
+"warm_mic.experiment.help" = "仅用于协议测试，日常使用请保持对照。切换后会重连遥控器。On-request 和 Press-to-Talk 模式下，语音键只在热麦开启时起作用（遥控器仍按按住说话上报时除外）。";
 "connection.g9n9n.voice_button_mode.hold" = "按住说话";
 "connection.g9n9n.voice_button_mode.smart_toggle" = "智能切换";
 "connection.g9n9n.voice_button_mode.hold_help" = "按住 Google Assistant 语音键说话，松开后立即停止收音。";

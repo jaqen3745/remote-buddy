@@ -192,6 +192,9 @@ final class BluetoothRemoteBridge: NSObject {
     var capabilities = BluetoothRemoteBridge.defaultCapabilities
     let audioDecoder: BluetoothAudioPipeline
     var warmMic: WarmMicrophone?
+    /// Fixed for the lifetime of a connection cycle, see `ATVVExperiment`.
+    var atvvExperiment = ATVVExperiment.control
+    var probeAudioPacketCount = 0
     var lastAudioPacketAt: TimeInterval?
     var lastAudioPacketDuringInput = false
     // A late standby packet must not enter the implicit voice-start path after cancellation.

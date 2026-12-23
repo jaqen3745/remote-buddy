@@ -553,6 +553,8 @@ extension BluetoothRemoteBridge {
         reportedHIDIdentity = nil
         capabilities = Self.defaultCapabilities
         prefersCaptureModeMicrophoneOpen = false
+        atvvExperiment = .control
+        probeAudioPacketCount = 0
         currentAttemptUsesCachedTarget = false
         resetSession(reason: reason)
         audioDecoder.reset(peripheral: true)

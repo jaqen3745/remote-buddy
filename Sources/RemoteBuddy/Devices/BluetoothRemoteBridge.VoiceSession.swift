@@ -20,7 +20,8 @@ extension BluetoothRemoteBridge {
             AppLogger.shared.write("ATVV MIC_OPEN host_request_rejected")
             return false
         }
-        let useCaptureMode = warmMic == nil && prefersCaptureModeMicrophoneOpen
+        let useCaptureMode = atvvExperiment == .captureOpen ||
+            (warmMic == nil && prefersCaptureModeMicrophoneOpen)
         let submission = submitControlWrite(ATVVProtocol.microphoneOpen(
             version: capabilities.version,
             codec: capabilities.selectedCodec,
@@ -412,7 +413,12 @@ extension BluetoothRemoteBridge {
               let peripheral
         else { return }
         guard !capabilitiesRequested else { return }
-        let capsSubmission = submitControlWrite(ATVVProtocol.getCapabilitiesV10)
+        atvvExperiment = selectedATVVExperiment()
+        guard let request = atvvExperiment.capabilitiesRequest else {
+            beginCapabilitiesProbe(generation: generation)
+            return
+        }
+        let capsSubmission = submitControlWrite(request)
         if !capsSubmission.isAccepted {
             AppLogger.shared.write("ATVV CAPABILITIES write_failed submission=\(capsSubmission.logDescription)")
             if candidateFamily == .googleATVV {
@@ -452,7 +458,9 @@ extension BluetoothRemoteBridge {
               !systemSuspension.isSuspended,
               currentGeneration() == generation,
               lifecycle == .awaitingCapabilities(generation),
-              !capabilitiesConfirmed
+              !capabilitiesConfirmed,
+              // A retry repeats the same offer; it must not fall back to another one.
+              let request = atvvExperiment.capabilitiesRequest
         else { return }
         if acknowledgedWrites.hasPendingWork || unacknowledgedWrites.hasPendingWork {
             let deferral = capabilitiesRetryDeferralCount + 1
@@ -475,7 +483,7 @@ extension BluetoothRemoteBridge {
         capabilitiesRetryDeferralCount = 0
         let attempt = capabilitiesRetryAttempt + 1
         capabilitiesRetryAttempt = attempt
-        let submission = submitControlWrite(ATVVProtocol.getCapabilitiesV10)
+        let submission = submitControlWrite(request)
         if submission.isAccepted {
             AppLogger.shared.write(
                 "ATVV CAPABILITIES retry attempt=\(attempt) name=\(AppLogger.deviceName(peripheral?.name ?? "MI RC"))"
@@ -508,6 +516,10 @@ extension BluetoothRemoteBridge {
                     "generation=\(generation) session=\(sessionID) \(diagnostic)"
             )
         }
+        if atvvExperiment == .withoutCapabilities {
+            recordProbeControl(bytes)
+            return
+        }
         switch opcode {
         case 0x0B:
             guard lifecycle.acceptsCapabilities(generation: generation) else {
@@ -532,6 +544,13 @@ extension BluetoothRemoteBridge {
                 "ATVV CAPS version=\(parsed.version) codec=\(parsed.selectedCodec) frame=\(parsed.frameSize) " +
                     "rate=\(Int(parsed.sampleRate)) format=\(parsed.frameFormat.rawValue)"
             )
+            if candidateFamily == .googleATVV, let offered = atvvExperiment.capabilitiesRequest?.last {
+                AppLogger.shared.write(
+                    "ATVV EXPERIMENT variant=\(atvvExperiment.rawValue) " +
+                        "requested_model=\(String(format: "0x%02X", offered)) " +
+                        "actual_model=\(String(format: "0x%02X", parsed.interaction))"
+                )
+            }
             if !ATVVProtocol.supportsAudio(sampleRate: parsed.sampleRate) ||
                 !ATVVProtocol.supportsFrameSize(parsed.frameSize) {
                 rejectUnsupportedAudio(LocalizedMessage("connection.error.unsupported_codec"))
@@ -543,7 +562,15 @@ extension BluetoothRemoteBridge {
             finishInitializationIfReady(generation: generation)
         case 0x08:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
-            if warmMic != nil { return } // REM accepts physical AUDIO_START, not duplicate open requests.
+            if let warmMic {
+                warmMic.receivedStartSearch()
+                return
+            }
+            if atvvExperiment.acceptsTogglePresses {
+                // Experiment presses act only while the warm mic is armed; never open from here.
+                AppLogger.shared.write("ATVV EXPERIMENT start_search ignored=warm_mic_off")
+                return
+            }
             let toggleStopRequested = delegate?.bluetoothBridgeShouldCloseStreamingOnRemoteOpenRequest(self) ?? false
             if ATVVSessionGate.shouldCloseStreamingOnRemoteOpenRequest(
                 isT1Candidate: candidateFamily == .t1Remote,
@@ -637,10 +664,23 @@ extension BluetoothRemoteBridge {
                 return
             }
             cancelledMicrophoneOpenAt = nil
+            // A press-to-talk stream (01) outlives the button; a hold-to-talk one (03) does not.
+            let pressToTalk = !answersHostOpen && incomingInteraction == 0x01 &&
+                atvvExperiment.acceptsTogglePresses
             if let warmMic {
                 capabilities = candidate
-                warmMic.receivedStart(physical: !answersHostOpen && incomingInteraction == 0x03,
-                                      session: receivedSessionID)
+                warmMic.receivedStart(
+                    physical: pressToTalk || (!answersHostOpen && incomingInteraction == 0x03),
+                    session: receivedSessionID,
+                    outlivesRelease: pressToTalk,
+                    reason: incomingInteraction
+                )
+                return
+            }
+            if pressToTalk {
+                write(ATVVProtocol.microphoneClose(version: capabilities.version, sessionID: receivedSessionID))
+                requiresExplicitVoiceStart = true
+                AppLogger.shared.write("ATVV EXPERIMENT audio_start ignored=warm_mic_off")
                 return
             }
             if requiresExplicitVoiceStart, !answersHostOpen, incomingInteraction != 0x03 {
@@ -715,12 +755,25 @@ extension BluetoothRemoteBridge {
             }
         case 0x00:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
-            let stopReason: BluetoothVoiceStopReason = (bytes.count > 1 && bytes[1] == 0x00)
-                ? .localStop
-                : .remoteNotification
+            let reasonByte: UInt8? = bytes.count > 1 ? bytes[1] : nil
+            if let warmMic {
+                warmMic.noteStop(reasonByte: reasonByte)
+                // 04: the next AUDIO_START is already on its way, so there is nothing to reopen.
+                if reasonByte == 0x04 {
+                    warmMic.streamWillBeReplaced()
+                    return
+                }
+            }
+            let stopReason: BluetoothVoiceStopReason = reasonByte == 0x00 ? .localStop : .remoteNotification
             handleRemoteStreamStop(reason: stopReason)
         case 0x0C:
             guard candidateFamily != .xiaomi, lifecycle.acceptsProtocolData(generation: generation) else { return }
+            // 0F80: a button stream is already running and is not interrupted (spec 1.0 §4.4).
+            if warmMic != nil, bytes.count >= 3, bytes[1] == 0x0F, bytes[2] == 0x80 {
+                clearHostMicrophoneOpenRequest()
+                AppLogger.shared.write("REM MIC open_rejected reason=button_stream_in_progress")
+                return
+            }
             let isBenignCloseRace = localMicrophoneCloseRequested ||
                 ATVVSessionGate.shouldIgnoreStreamAfterCancelledOpen(
                     cancelledAt: cancelledMicrophoneOpenAt,
@@ -929,6 +982,10 @@ extension BluetoothRemoteBridge {
     }
 
     func handleAudio(_ data: Data) {
+        if atvvExperiment == .withoutCapabilities {
+            recordProbeAudio(data)
+            return
+        }
         guard let generation = currentGeneration(),
               ATVVSessionGate.canOpenMicrophone(
                 phase: lifecycle,
@@ -988,7 +1045,7 @@ extension BluetoothRemoteBridge {
             muted: warmMic != nil && inputID == nil
         ) { [weak self] samples in
             guard let self, self.warmMic?.inputID == inputID else { return }
-            self.warmMic?.noteDecodedAudio()
+            self.warmMic?.noteDecodedAudio(sampleCount: samples.count)
             self.delegate?.bluetoothBridge(self, didDecode: samples)
         }
         if !accepted {
