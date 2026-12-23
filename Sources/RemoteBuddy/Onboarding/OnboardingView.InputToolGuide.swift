@@ -489,8 +489,8 @@ private struct OnboardingInputMethodGuideView<StepContent: View>: View {
 
     private var stepsGridSection: some View {
         VStack(spacing: 8) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                stepButton(index: index, step: step)
+            ForEach(steps.indices, id: \.self) { index in
+                stepButton(index: index, step: steps[index])
             }
         }
     }
