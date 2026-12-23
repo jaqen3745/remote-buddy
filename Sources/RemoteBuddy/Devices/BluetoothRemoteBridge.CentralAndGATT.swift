@@ -867,13 +867,21 @@ extension BluetoothRemoteBridge {
             _ = handleVendorTVControlPacket(data)
             return
         }
-        if characteristic.uuid == controlUUID {
+        handleVoiceNotification(characteristic.uuid, data: data, generation: generation)
+    }
+
+    /// Phase gate between a voice notification of the current peripheral and its handler.
+    func handleVoiceNotification(_ uuid: CBUUID, data: Data, generation: UInt64) {
+        if uuid == controlUUID {
             guard lifecycle.acceptsCapabilities(generation: generation) ||
                     lifecycle.acceptsProtocolData(generation: generation)
             else { return }
             handleControl(data)
-        } else if characteristic.uuid == audioUUID {
-            guard lifecycle.acceptsProtocolData(generation: generation) else { return }
+        } else if uuid == audioUUID {
+            // The listen-only probe never gets ready; `handleAudio` only counts its packets.
+            let probing = atvvExperiment == .withoutCapabilities &&
+                lifecycle.acceptsCapabilities(generation: generation)
+            guard probing || lifecycle.acceptsProtocolData(generation: generation) else { return }
             handleAudio(data)
         }
     }

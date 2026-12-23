@@ -54,7 +54,7 @@
 同一模式下 3 次都满足：
 
 - `actual_model` 等于请求值。
-- `input_summary` 里 `remote_stops=0`、`end=toggle`（第二次按键结束），`max_gap_ms` 小于 200。
+- `input_summary` 里 `remote_stops=0`、`end=toggle`（第二次按键结束），`max_gap_ms` 小于 200（含开始到首个音频的延迟和结束前的静音）。
 - `audio_ms` 不低于 `duration_ms` 的 90%（这只遥控器实际采样约 15.3 kHz，略低于标称值）。
 
 首包快但松手后断音，不算通过。8 秒的测试不会碰到 55 秒轮换；超过一分钟的输入仍会有约 1 秒空档。

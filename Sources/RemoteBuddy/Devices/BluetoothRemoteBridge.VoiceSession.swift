@@ -1011,6 +1011,10 @@ extension BluetoothRemoteBridge {
         logWarmAudioGap()
         if !streaming {
             guard warmMic == nil, !requiresExplicitVoiceStart else { return }
+            // In the toggle variants only AUDIO_START decides whether to take a button stream.
+            // Packets may lead it only as the answer to our own, still pending, MIC_OPEN.
+            if atvvExperiment.acceptsTogglePresses,
+               !(microphoneOpened && hostMicrophoneOpenSentAt != nil) { return }
             let receivedAt = nowUptime()
             let cooldown = ATVVSessionGate.audioAfterStopCooldown(isT1Candidate: candidateFamily == .t1Remote)
             if let lastStopAt, ATVVSessionGate.shouldIgnoreAudioAfterStop(

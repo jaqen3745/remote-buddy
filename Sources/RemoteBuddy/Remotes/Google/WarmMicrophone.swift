@@ -29,7 +29,11 @@ final class WarmMicrophone {
     private var remoteStopCount = 0
     private var closeFallbackArmed = false
     private var lastPressAt: TimeInterval?
-    private var awaitingReplacement = false
+    /// Fallback for an announced stream (`AUDIO_STOP 04`). Kept apart from `segment`, which
+    /// rotation and input changes reschedule.
+    private var replacement: ScheduledOperation?
+    private var replacementID = UUID()
+    private var awaitingReplacement: Bool { replacement != nil }
     /// `08` and `AUDIO_START` can both report one press.
     private static let duplicatePressMilliseconds = 500
     /// Replacements forced by a stop or a stall since the last audio packet.
@@ -104,7 +108,7 @@ final class WarmMicrophone {
         }
         let replaced = bridge.streaming &&
             (awaitingReplacement || (outlivesRelease && bridge.activeStreamSessionID != session))
-        awaitingReplacement = false
+        cancelReplacement()
         bridge.sessionID = session
         bridge.hostOpenedStream = !physical
         bridge.activeStreamSessionID = session
@@ -154,12 +158,23 @@ final class WarmMicrophone {
         if transport == .closing { adoptOverClose() }
         // The announced stream is a new press even if the firmware reuses the id.
         physicalSession = nil
-        awaitingReplacement = true
         bridge.cancelAudioStallWatchdog()
-        scheduleSegment(1) { session in
-            session.awaitingReplacement = false
-            session.receivedStop(reason: .remoteNotification)
+        // Armed once: a repeated 04 must not keep pushing the fallback back.
+        guard !awaitingReplacement else { return }
+        // No rotation while the stream is being swapped; an open timeout stays.
+        if transport == .streaming { segment?.cancel() }
+        let id = UUID()
+        replacementID = id
+        replacement = bridge.scheduleMicrophoneClose(1) { [weak self] in
+            guard let self, self.replacementID == id, self.bridge?.warmMic === self else { return }
+            self.receivedStop(reason: .remoteNotification)
         }
+    }
+
+    private func cancelReplacement() {
+        replacement?.cancel()
+        replacement = nil
+        replacementID = UUID()
     }
 
     /// `START_SEARCH` is the button in the on-request model. Otherwise ignored, as before.
@@ -219,7 +234,7 @@ final class WarmMicrophone {
         lastDecodedAt = nil
         stoppedSinceAudio = false
         routedLogged = false
-        startedDuringReopen = transport != .streaming
+        startedDuringReopen = transport != .streaming || awaitingReplacement
         packetLogged = false
         decodedSampleCount = 0
         maximumGap = 0
@@ -290,7 +305,10 @@ final class WarmMicrophone {
                 log("REM MIC decoded_gap_ms=\(gap)")
             }
         } else {
-            log("REM MIC first_audio_ms=\(milliseconds(since: inputStartedAt)) after_stop=\(stoppedSinceAudio) " +
+            // The wait for the first audio is a hole too.
+            let delay = milliseconds(since: inputStartedAt)
+            maximumGap = max(maximumGap, delay)
+            log("REM MIC first_audio_ms=\(delay) after_stop=\(stoppedSinceAudio) " +
                 "started_during_reopen=\(startedDuringReopen)")
         }
         lastDecodedAt = bridge.nowUptime()
@@ -308,7 +326,7 @@ final class WarmMicrophone {
     // 0x011B ignores MIC_EXTEND and silently stops near 60 s. Rotate at 50 s while idle; during
     // input wait until 55 s, because a short gap is better than a stream that dies.
     private func scheduleRefresh() {
-        guard let bridge, transport == .streaming else { return }
+        guard let bridge, transport == .streaming, !awaitingReplacement else { return }
         let deadline = inputID == nil ? refreshAt : refreshAt + 5
         scheduleSegment(max(0, deadline - bridge.nowUptime())) { session in
             guard let bridge = session.bridge, session.transport == .streaming else { return }
@@ -320,7 +338,7 @@ final class WarmMicrophone {
     func receivedStop(reason: BluetoothVoiceStopReason) {
         guard let bridge, transport != .settling else { return }
         physicalSession = nil
-        awaitingReplacement = false
+        cancelReplacement()
         if inputID != nil {
             stoppedSinceAudio = true
             if reason == .remoteNotification { remoteStopCount += 1 }
@@ -396,6 +414,7 @@ final class WarmMicrophone {
         guard let model, model.warmMic === self else { return }
         expiry?.cancel()
         segment?.cancel()
+        cancelReplacement()
         inputLimit?.cancel()
         model.warmMic = nil
         bridge?.lastAudioPacketAt = nil

@@ -1,3 +1,4 @@
+import CoreBluetooth
 import Foundation
 import Testing
 @testable import RemoteBuddy
@@ -171,6 +172,125 @@ struct ATVVExperimentTests {
         await flush()
         #expect(commands().isEmpty && keys().isEmpty)
         #expect(!bridge.streaming && !model.voiceSession.isActive)
+    }
+
+    private func capabilities(model: UInt8) throws -> ATVVCapabilities {
+        try #require(ATVVCapabilities.parse(
+            Data([0x0B, 0x01, 0x00, 0x02, model, 0x00, 0x78, 0x01, 0x00]), allowingLegacyLayout: false
+        ))
+    }
+
+    @Test(arguments: [ATVVExperiment.pressToTalk, .onRequest])
+    func audioAheadOfAudioStartOpensNothingWhileTheWarmMicIsOff(experiment: ATVVExperiment) async throws {
+        let (model, bridge, _, flush, _, commands, keys) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        bridge.atvvExperiment = experiment
+        bridge.capabilities = try capabilities(model: 0x01)
+        bridge.handleAudio(frame)
+        await flush()
+        #expect(!bridge.streaming && !model.voiceSession.isActive)
+        #expect(keys().isEmpty && commands().isEmpty)
+        #expect(model.voiceSession.bluetoothVoiceDecodedSampleCount == 0)
+    }
+
+    @Test func audioAheadOfTheAnswerToOurOwnOpenStillStartsTheStream() async throws {
+        let (_, bridge, _, flush, _, _, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.atvvExperiment = .onRequest
+        #expect(bridge.requestMicrophoneOpen())
+        bridge.handleAudio(frame)
+        await flush()
+        #expect(bridge.streaming)
+    }
+
+    @Test(arguments: [false, true])
+    func replacementFallbackSurvivesInputChanges(endInputToo: Bool) async throws {
+        let (model, bridge, clock, flush, commands, _) = try armed(.pressToTalk)
+        defer { bridge.stop() }
+        bridge.handleControl(Data([0, 4]))
+        clock.advance(to: 1_050)
+        bridge.handleControl(startSearch)
+        await flush()
+        #expect(model.voiceSession.isActive)
+        if endInputToo {
+            clock.advance(to: 1_600)
+            bridge.handleControl(startSearch)
+            await flush()
+        }
+        clock.advance(to: 4_000)
+        #expect(commands() == [open, open])
+    }
+
+    @Test func repeatedAnnouncementDoesNotPushTheFallbackBack() throws {
+        let (_, bridge, clock, _, commands, _) = try armed(.pressToTalk)
+        defer { bridge.stop() }
+        bridge.handleControl(Data([0, 4]))
+        clock.advance(to: 1_800)
+        bridge.handleControl(Data([0, 4]))
+        clock.advance(to: 2_120)
+        #expect(commands() == [open, open])
+    }
+
+    @Test(arguments: ["adopted", "stopped", "disconnected"])
+    func replacementFallbackNeverReopensLate(outcome: String) throws {
+        let (model, bridge, clock, _, commands, _) = try armed(.pressToTalk)
+        defer { bridge.stop() }
+        bridge.handleControl(Data([0, 4]))
+        switch outcome {
+        case "adopted": bridge.handleControl(Data([0x04, 1, 2, 5]))
+        case "stopped": model.warmMic?.stop(reason: "settings")
+        default: bridge.resetSession(reason: .disconnected)
+        }
+        clock.advance(to: 4_000)
+        #expect(commands().filter { $0 == open }.count == 1)
+    }
+
+    @Test func summaryCountsTheWaitForTheFirstAudioAsAGap() async throws {
+        let (model, bridge, clock, flush, _, _, _) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.deviceInformation.hidVersion = 0x011B
+        bridge.atvvExperiment = .onRequest
+        bridge.capabilities = try capabilities(model: 0x00)
+        let id = try #require(model.settings.selectedRemoteProfileID)
+        #expect(model.startWarmMic(for: id))
+        var lines: [String] = []
+        model.warmMic?.log = { lines.append($0) }
+        bridge.handleControl(hostStart)
+        bridge.handleControl(startSearch)
+        for time in stride(from: UInt64(1_500), through: 8_985, by: 15) {
+            clock.advance(to: time)
+            bridge.handleAudio(frame)
+            await flush()
+        }
+        clock.advance(to: 9_000)
+        bridge.handleControl(startSearch)
+        #expect(lines.contains(
+            "REM MIC input_summary variant=on_request actual_model=0x00 duration_ms=8000 " +
+                "audio_ms=7500 max_gap_ms=500 remote_stops=0 end=toggle"
+        ))
+    }
+
+    @Test func listenOnlyAudioPassesTheNotificationGateAndNothingElseHappens() async throws {
+        let (model, bridge, _, flush, _, commands, keys) = try makeChromecastSmartToggleFixture()
+        defer { bridge.stop() }
+        bridge.simulateAwaitingCapabilitiesForTesting(candidateFamily: .googleATVV)
+        bridge.cancelCapabilitiesRetry()
+        let generation = try #require(bridge.currentGeneration())
+        bridge.atvvExperiment = .withoutCapabilities
+
+        bridge.handleVoiceNotification(bridge.audioUUID, data: frame, generation: generation)
+        #expect(bridge.probeAudioPacketCount == 1)
+        bridge.handleVoiceNotification(bridge.audioUUID, data: frame, generation: generation &- 1)
+        #expect(bridge.probeAudioPacketCount == 1)
+        await flush()
+        #expect(commands().isEmpty && keys().isEmpty)
+        #expect(!bridge.streaming && !bridge.lifecycle.isReady && !model.voiceSession.isActive)
+
+        // Outside the probe the same phase still drops audio.
+        bridge.atvvExperiment = .control
+        bridge.handleVoiceNotification(bridge.audioUUID, data: frame, generation: generation)
+        #expect(bridge.probeAudioPacketCount == 1 && !bridge.streaming)
     }
 
     @Test func summaryReportsDurationAudioAndGap() async throws {
